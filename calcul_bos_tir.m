@@ -4,11 +4,12 @@ function R = calcul_bos_tir(dossier, varargin)
 % Options supplémentaires :
 %   'nom_essai'  : nom de l'essai/tir (ex : 'Parabole 3 (2g/Face à Face)') utilisé dans
 %                  les titres de toutes les figures et graphiques produites.
-%   'seuils_jet' : fractions de u_max pour le fit u(x) = A/(x - x0) (défaut [0.05 0.01]).
+%   'seuil_jet'  : fraction de u_max pour le fit u(x) = A/(x - x0) (défaut 0.10).
 %
-% La poussée est normalisée par une tare amont : moyenne des 5 dernières mesures de
-% poussée précédant l'ouverture des électrovannes de chaque tir (pas de tare réalisée
-% au sol et dérive due au vol), la poussée du tir valant |poussée - tare amont|.
+% La poussée est normalisée par une tare amont : moyenne de toutes les mesures de
+% poussée entre la fin du tir précédent et l'ouverture des électrovannes du tir
+% courant (pas de tare réalisée au sol et dérive due au vol), la poussée du tir
+% valant |poussée(t) - tare amont|.
 
 p = inputParser;
 p.StructExpand = false;
@@ -28,7 +29,7 @@ addParameter(p, 'xProfils', []);
 addParameter(p, 'plageAngle', []);
 addParameter(p, 'phys', struct());
 addParameter(p, 'nom_essai', '');
-addParameter(p, 'seuils_jet', [0.05 0.01]);
+addParameter(p, 'seuil_jet', 0.10);
 addParameter(p, 'sortie', '');
 addParameter(p, 'delim', ',');
 addParameter(p, 'afficher', true);
@@ -224,16 +225,27 @@ for idx_c = 1:nT
     fprintf('    Tir %d : fenêtre de moyenne frames %d à %d\n', num_t, w_orig(1), w_orig(2));
 end
 
-% Tare de poussée par tir : moyenne des 5 dernières mesures avant l'ouverture des
-% électrovannes (pas de tare au sol, la poussée dérive durant le vol).
+% Tare de poussée par tir : moyenne de toutes les mesures entre la fin du tir
+% précédent et l'ouverture des électrovannes du tir courant (pour le tir 1 :
+% toutes les mesures avant son ouverture). Pas de tare au sol, la poussée dérive
+% durant le vol ; en secours, les 5 dernières mesures amont sont utilisées.
 tares_g = nan(nT, 1);
 if ~isempty(d) && ismember(COL_M, d.Properties.VariableNames)
     tares_g(:) = mean(d.(COL_M)(1:min(5, height(d))), 'omitnan');
     for idx_c = 1:nT
+        num_t = tirs_idx(idx_c);
         if isfinite(t_on_list(idx_c))
-            iav = find(d.t < t_on_list(idx_c) - 1e-6);
-            if ~isempty(iav)
+            if num_t > 1 && num_t - 1 <= size(interv_all, 1)
+                t_ref_deb = interv_all(num_t - 1, 2);
+            else
+                t_ref_deb = -inf;
+            end
+            iav = find(d.t >= t_ref_deb & d.t < t_on_list(idx_c) - 1e-6);
+            if isempty(iav)
+                iav = find(d.t < t_on_list(idx_c) - 1e-6);
                 iav = iav(max(1, numel(iav) - 4):numel(iav));
+            end
+            if ~isempty(iav)
                 tares_g(idx_c) = mean(d.(COL_M)(iav), 'omitnan');
             end
         end
@@ -308,7 +320,8 @@ end
 tab.tir = sh;
 
 % Poussée normalisée : différence absolue avec la tare amont de chaque tir
-% (5 mesures avant le début du tir), au pas de temps des images et du CSV.
+% (moyenne entre le tir précédent et le début du tir), au pas de temps des
+% images et du CSV.
 tare_de_t = @(tt) tare_locale(tt, t_on_list, tares_g);
 poussee_ok = ~isempty(d) && ismember(COL_M, d.Properties.VariableNames) && any(isfinite(tares_g));
 tab.poussee_norm_g = NaN(N, 1);
@@ -323,10 +336,17 @@ end
 amp = abs(tab.amplitude_entree_px);   % |amplitude BOS| en entrée, utilisée pour la vidéo
 % Remarque : pas d'export de indicateurs_par_image.csv (remplacé par profils_tirX.fig)
 
-% 4 stations transversales espacées d'un quart du champ observé par la caméra
-xs_quart = round([0.25, 0.50, 0.75, 1.0] * W);
-xs_quart(4) = min(W - 25, xs_quart(4));
-xs_quart = max(26, min(W - 25, xs_quart));
+% 4 stations transversales espacées d'un quart du champ utile : les fenêtres de
+% ±25 px restent dans la zone exploitable du masque (les stations trop proches du
+% bord ne donnaient aucun profil traçable, d'où une légende surchargée)
+x_min_q = BORD + 26;
+x_max_q = W - BORD - 25;
+if x_max_q > x_min_q
+    xs_quart = round(x_min_q + [0.25, 0.50, 0.75, 1.0] * (x_max_q - x_min_q));
+else
+    xs_quart = round([0.25, 0.50, 0.75, 1.0] * W);
+    xs_quart = max(26, min(W - 25, xs_quart));
+end
 nx_q = numel(xs_quart);
 
 plage = o.plageAngle; if isempty(plage), plage = [o.xEntree o.xAval]; end
@@ -360,7 +380,7 @@ B_list = repmat(struct('tir', 0, 't_ouverture_s', NaN, 't_fermeture_s', NaN, ...
     'accel_Z_G', NaN, 'P_carburant_bar', NaN, 'P_comburant_bar', NaN, 'P_chambre_bar', NaN, ...
     'tare_poussee_g', NaN, 'poussee_g', NaN, 'poussee_N', NaN, ...
     'fit_x0_cm', NaN, 'fit_A_ms_cm', NaN, 'fit_umax_ms', NaN, ...
-    'x_seuil_5pct_cm', NaN, 'x_seuil_1pct_cm', NaN, ...
+    'x_seuil_jet_cm', NaN, ...
     'rho_axe_kgm3', NaN, 'rho_sortie_kgm3', NaN, ...
     'mdot_col_gps', NaN, 'mdot_bos_gps', NaN, 'mdot_carb_gps', NaN, 'mdot_comb_gps', NaN, ...
     'c_equivalente_ms', NaN, 'Isp_s', NaN, 'u_poussee_ms', NaN, 'u_bos_masse_ms', NaN, 'u_bos_qdm_ms', NaN), 1, nT);
@@ -433,7 +453,7 @@ for idx_c = 1:nT
     % Vitesse axiale moyenne dans l'axe du panache + fit u(x) = A/(x - x0)
     y_bande_axe = max(1, tr.axe - 5):min(H, tr.axe + 5);
     u_axe_x = mean(u_moy(y_bande_axe, :), 1, 'omitnan');
-    Fjet = fit_jet_u((1:W) / echelle_cm, u_axe_x, o.seuils_jet);
+    Fjet = fit_jet_u((1:W) / echelle_cm, u_axe_x, o.seuil_jet);
     Fjet_cell{idx_c} = Fjet;
 
     % Remplissage du bilan de ce tir (lu ensuite par export_excel_bos)
@@ -448,8 +468,7 @@ for idx_c = 1:nT
     Bt.tare_poussee_g = tares_g(idx_c);
     Bt.poussee_g = bl.pousse_g; Bt.poussee_N = bl.F;
     Bt.fit_x0_cm = Fjet.x0; Bt.fit_A_ms_cm = Fjet.A; Bt.fit_umax_ms = Fjet.umax;
-    if numel(Fjet.x_seuil) >= 1, Bt.x_seuil_5pct_cm = Fjet.x_seuil(1); end
-    if numel(Fjet.x_seuil) >= 2, Bt.x_seuil_1pct_cm = Fjet.x_seuil(2); end
+    Bt.x_seuil_jet_cm = Fjet.x_seuil;
     Bt.rho_axe_kgm3 = rho_axe; Bt.rho_sortie_kgm3 = rho_e;
     Bt.mdot_col_gps = Q.mdot_col * 1000; Bt.mdot_bos_gps = Q.mdot_bos * 1000;
     Bt.mdot_carb_gps = Q.mdot_carb * 1000; Bt.mdot_comb_gps = Q.mdot_comb * 1000;
@@ -486,11 +505,9 @@ for idx_c = 1:nT
     if Fjet.ok
         plot(Fjet.x_fit, Fjet.u_fit, 'r--', 'LineWidth', 1.4);
         xline(Fjet.x0, 'r:', sprintf('x_0 virtuel = %.1f cm', Fjet.x0), 'LineWidth', 1.2, 'LabelOrientation', 'aligned');
-        for s_i = 1:min(numel(o.seuils_jet), numel(Fjet.x_seuil))
-            xline(Fjet.x_seuil(s_i), 'k--', ...
-                  sprintf('u = %.0f%% u_{max} : x = %.1f cm', 100 * o.seuils_jet(s_i), Fjet.x_seuil(s_i)), ...
-                  'LineWidth', 1.0, 'LabelOrientation', 'aligned');
-        end
+        xline(Fjet.x_seuil, 'k--', ...
+              sprintf('u = %.0f%% u_{max} : x = %.1f cm', 100 * o.seuil_jet, Fjet.x_seuil), ...
+              'LineWidth', 1.0, 'LabelOrientation', 'aligned');
         txt_fit = sprintf(' | fit A/(x - x_0) : A = %.1f m.s^{-1}.cm, x_0 = %.1f cm', Fjet.A, Fjet.x0);
     end
     xlabel('Position axiale x (cm)');
@@ -504,6 +521,7 @@ for idx_c = 1:nT
     % Graphique 2 : 4 profils transversaux de masse volumique rho(y_rel)
     subplot(2, 2, 2); hold on; grid on;
     for i = 1:nx_q
+        if ~any(isfinite(Prho(:, i))), continue; end
         plot(Prho(:, i), y_rel_cm, 'Color', couleurs_q(i, :), 'LineWidth', 1.5, 'DisplayName', labels_q{i});
     end
     yline(0, 'k:', 'HandleVisibility', 'off');
@@ -517,6 +535,7 @@ for idx_c = 1:nT
     % Graphique 3 : 4 profils transversaux de vitesse axiale u(y_rel)
     subplot(2, 2, 3); hold on; grid on;
     for i = 1:nx_q
+        if ~any(isfinite(Pu(:, i))), continue; end
         plot(Pu(:, i), y_rel_cm, 'Color', couleurs_q(i, :), 'LineWidth', 1.5, 'DisplayName', labels_q{i});
     end
     yline(0, 'k:', 'HandleVisibility', 'off');
@@ -530,6 +549,7 @@ for idx_c = 1:nT
     % Graphique 4 : 4 profils transversaux de vitesse transversale v(y_rel)
     subplot(2, 2, 4); hold on; grid on;
     for i = 1:nx_q
+        if ~any(isfinite(Pv(:, i))), continue; end
         plot(Pv(:, i), y_rel_cm, 'Color', couleurs_q(i, :), 'LineWidth', 1.5, 'DisplayName', labels_q{i});
     end
     yline(0, 'k:', 'HandleVisibility', 'off');
@@ -566,10 +586,10 @@ if ~o.afficher, close(fig_chr); end
 for idx_c = 1:nT
     b = B_list(idx_c);
     L{end+1} = sprintf(['Tir %d : frames %d à %d | demi-angle = %s ° | poussée = %s N (tare %s g) | Pc = %s bar | ' ...
-                        'débit col = %s g/s | Isp = %s s | x_0 = %s cm | x(5%% u_max) = %s cm | x(1%% u_max) = %s cm'], ...
+                        'débit col = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm'], ...
         b.tir, b.image_debut, b.image_fin, nd(b.demi_angle_deg, '%.2f'), nd(b.poussee_N, '%.3f'), ...
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
-        nd(b.fit_x0_cm, '%.1f'), nd(b.x_seuil_5pct_cm, '%.1f'), nd(b.x_seuil_1pct_cm, '%.1f')); %#ok<AGROW>
+        nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f')); %#ok<AGROW>
 end
 texte = strjoin(L, newline);
 fprintf('%s\n', texte);
@@ -1117,22 +1137,23 @@ tr_ = tares_g(min(k, numel(tares_g)));
 if ~isfinite(tr_), tr_ = 0; end
 end
 
-function F = fit_jet_u(x_cm, u_axe, seuils)
+function F = fit_jet_u(x_cm, u_axe, seuil)
 % Ajustement de la décroissance axiale de vitesse par u(x) = A/(x - x0),
-% x0 étant l'origine virtuelle du jet. x_seuil(i) : abscisse axiale où la vitesse
-% atteint seuils(i) * u_max (hauteur/longueur du jet pour un seuil donné).
+% x0 étant l'origine virtuelle du jet. x_seuil : abscisse axiale où la vitesse
+% atteint seuil * u_max (hauteur/longueur du jet pour le seuil donné).
 F = struct('ok', false, 'A', NaN, 'x0', NaN, 'umax', NaN, 'x_umax', NaN, ...
-           'x_seuil', nan(1, numel(seuils)), 'u_fit', [], 'x_fit', []);
-seuils = double(seuils(:))';
+           'seuil', NaN, 'x_seuil', NaN, 'u_fit', [], 'x_fit', []);
+seuil = double(seuil);
+if ~(isfinite(seuil) && seuil > 0 && seuil < 1), seuil = 0.10; end
 x = x_cm(:); u = u_axe(:);
 val = isfinite(x) & isfinite(u) & u > 0 & x > 0;
 x = x(val); u = u(val);
 if numel(x) < 10, return; end
 [umax, im] = max(u);
 if ~isfinite(umax) || umax <= 0, return; end
-% Zone de décroissance : après le maximum, jusqu'à 5% de u_max
+% Zone de décroissance : après le maximum, jusqu'au seuil de u_max
 i1 = im + max(2, round(0.02 * numel(x)));
-i2 = find(u >= 0.05 * umax, 1, 'last');
+i2 = find(u >= seuil * umax, 1, 'last');
 if isempty(i2) || i2 < i1, i2 = numel(x); end
 i1 = min(i1, i2);
 if i2 - i1 + 1 < 5, return; end
@@ -1154,7 +1175,7 @@ A = 1 / b;
 u_pred = A ./ z;
 rel = sqrt(mean((u_pred - uf).^2)) / umax;
 F.A = A; F.x0 = x0f; F.umax = umax; F.x_umax = x(im);
-F.x_seuil = x0f + A ./ (seuils * umax);
+F.seuil = seuil; F.x_seuil = x0f + A / (seuil * umax);
 F.x_fit = linspace(x(im), x(end), 400);
 F.u_fit = A ./ (F.x_fit - x0f);
 F.u_fit(~isfinite(F.u_fit) | F.u_fit > 2 * umax | F.u_fit < 0) = NaN;
