@@ -10,6 +10,12 @@ function R = calcul_bos_tir(dossier, varargin)
 % poussée entre la fin du tir précédent et l'ouverture des électrovannes du tir
 % courant (pas de tare réalisée au sol et dérive due au vol), la poussée du tir
 % valant |poussée(t) - tare amont|.
+%
+% Le débit massique total est fixé par les cols soniques AMONT (avant la chambre),
+% alimentés par les pressions des lignes carburant/comburant :
+%   mdot = P_ligne_abs * At_col / c*  (paramètres 'diamColCarb'/'diamColComb' et
+%   'cstarCarb'/'cstarComb'). Sans ces diamètres, repli sur le débit sonique
+%   théorique au col d'éjection (Pc * At / c*) comme auparavant.
 
 p = inputParser;
 p.StructExpand = false;
@@ -41,6 +47,8 @@ PHYS = struct('echelle_1', 12, 'echelle_2', 21.1, 'echelle', NaN, ...
               'ZD', 180, 'K', 1.96e-4, 'Tamb', 293.15, 'Patm', 0.8311e5, ...
               'diamCol', 1.9, 'diamSortie', 5, 'cstar', NaN, 'gamma', 1.67, 'Rgaz', 2077.3, 'Tc', 293.15, ...
               'pSortie', 0.8311e5, 'capteurAbsolu', NaN, ...
+              'diamColCarb', NaN, 'diamColComb', NaN, 'cstarCarb', NaN, 'cstarComb', NaN, ...
+              'capteurLignesAbsolu', NaN, ...
               'CdA_carb', NaN, 'CdA_comb', NaN, 'rho_carb', 2.562, 'rho_comb', 2.562);
 cp_u = fieldnames(o.phys);
 for i = 1:numel(cp_u)
@@ -367,6 +375,21 @@ if ~isempty(d)
     if height(av0) < 1, av0 = d(1:min(10, height(d)), :); end
 end
 
+% Capteurs de ligne (carburant / comburant) absolus ou relatifs
+lignes_absolu = true;
+if ~isempty(d)
+    if isfinite(PHYS.capteurLignesAbsolu)
+        lignes_absolu = logical(PHYS.capteurLignesAbsolu);
+    elseif isfinite(PHYS.capteurAbsolu)
+        lignes_absolu = logical(PHYS.capteurAbsolu);
+    else
+        base_l = [];
+        if ismember(COL_PF, av0.Properties.VariableNames), base_l(end+1) = median(av0.(COL_PF), 'omitnan'); end
+        if ismember(COL_PO, av0.Properties.VariableNames), base_l(end+1) = median(av0.(COL_PO), 'omitnan'); end
+        if any(isfinite(base_l)), lignes_absolu = median(base_l, 'omitnan') > 0.6; end
+    end
+end
+
 L = {sprintf('Dépouillement BOS – %s (%s)', nom, label_para), ...
      sprintf('Frames traitées : %d à %d (%d images)', frames_orig(1), frames_orig(end), N), ...
      sprintf('Référence : frames %d à %d (%s)', ref_orig(1), ref_orig(end), origine_ref), ...
@@ -427,7 +450,7 @@ for idx_c = 1:nT
         end
     end
 
-    Q = bilan_physique(PHYS, bl.F, bl.pc, bl.pf, bl.po, bl.pc_av, NaN, G0);
+    Q = bilan_physique(PHYS, bl.F, bl.pc, bl.pf, bl.po, bl.pc_av, NaN, G0, lignes_absolu);
     rho_moy = nan(H, W, 'single');
     u_moy   = nan(H, W, 'single');
     v_moy   = nan(H, W, 'single');
@@ -444,7 +467,7 @@ for idx_c = 1:nT
                 rho_e = rho_section(r, dr, 0.5 * PHYS.diamSortie * PHYS.echelle_2, rho_inf);
             end
         end
-        Q = bilan_physique(PHYS, bl.F, bl.pc, bl.pf, bl.po, bl.pc_av, rho_e, G0);
+        Q = bilan_physique(PHYS, bl.F, bl.pc, bl.pf, bl.po, bl.pc_av, rho_e, G0, lignes_absolu);
     end
     champs(idx_c).rho_moy = rho_moy;
     champs(idx_c).u_moy   = u_moy;
@@ -586,7 +609,7 @@ if ~o.afficher, close(fig_chr); end
 for idx_c = 1:nT
     b = B_list(idx_c);
     L{end+1} = sprintf(['Tir %d : frames %d à %d | demi-angle = %s ° | poussée = %s N (tare %s g) | Pc = %s bar | ' ...
-                        'débit col = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm'], ...
+                        'débit cols = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm'], ...
         b.tir, b.image_debut, b.image_fin, nd(b.demi_angle_deg, '%.2f'), nd(b.poussee_N, '%.3f'), ...
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
         nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f')); %#ok<AGROW>
@@ -667,7 +690,7 @@ R = struct('nom', nom, 'nom_fich', nom_fich, 'nom_essai', nom_essai, 'sortie', s
            'champs', champs, 'masque', masque, 'axe', axe_glob, 'images_reference', ref_orig, ...
            'profils_x', xs_quart, 'profils_y', y, 'profils_rho', {Prho_cell}, ...
            'profils_u', {Pu_cell}, 'profils_v', {Pv_cell}, 'phys', PHYS, ...
-           'tares_poussee_g', tares_g, 'fit_jet', {Fjet_cell});
+           'tares_poussee_g', tares_g, 'fit_jet', {Fjet_cell}, 'lignes_absolu', lignes_absolu);
 end
 
 % --- Fonctions auxiliaires ---
@@ -996,11 +1019,12 @@ Re = min(Re, r(end)); m = r <= Re; rq = [r(m); Re]; dq = [drho(m); interp1(r, dr
 rho_e = rho_inf + 2 / Re^2 * trapz(rq, dq .* rq);
 end
 
-function Q = bilan_physique(PHYS, F, Pc_bar, Pf_bar, Po_bar, base_pc_bar, rho_e, G0)
+function Q = bilan_physique(PHYS, F, Pc_bar, Pf_bar, Po_bar, base_pc_bar, rho_e, G0, lignes_absolu)
 Q = struct('mdot_col', NaN, 'mdot_bos', NaN, 'mdot_carb', NaN, 'mdot_comb', NaN, 'c_eq', NaN, 'Isp', NaN, ...
            'u_poussee', NaN, 'u_bos_masse', NaN, 'u_bos_qdm', NaN, 'cstar', NaN);
 At = pi / 4 * (PHYS.diamCol * 1e-3)^2; Ae = pi / 4 * (PHYS.diamSortie * 1e-3)^2; pa = PHYS.Patm;
 if isnan(PHYS.capteurAbsolu), absolu = base_pc_bar > 0.6; else, absolu = logical(PHYS.capteurAbsolu); end
+if nargin < 9 || isempty(lignes_absolu) || isnan(lignes_absolu), lignes_absolu = absolu; end
 Pc = Pc_bar * 1e5; if ~absolu, Pc = Pc + pa; end
 cs = PHYS.cstar;
 if isnan(cs) && all(isfinite([PHYS.gamma PHYS.Rgaz PHYS.Tc]))
@@ -1009,6 +1033,46 @@ if isnan(cs) && all(isfinite([PHYS.gamma PHYS.Rgaz PHYS.Tc]))
 end
 Q.cstar = cs;
 if isfinite(cs) && isfinite(At) && isfinite(Pc), Q.mdot_col = Pc * At / cs; end
+
+% Débits fixés par les cols soniques amont (carburant / comburant) :
+% mdot = P_ligne_abs * At_col / c*, seulement si le col est effectivement sonique
+% (rapport de pression supérieur au rapport critique).
+ratio_c = NaN;
+if isfinite(PHYS.gamma), ratio_c = (2 / (PHYS.gamma + 1))^(-PHYS.gamma / (PHYS.gamma - 1)); end
+AtC = NaN; AtO = NaN;
+if isfinite(PHYS.diamColCarb) && PHYS.diamColCarb > 0, AtC = pi / 4 * (PHYS.diamColCarb * 1e-3)^2; end
+if isfinite(PHYS.diamColComb) && PHYS.diamColComb > 0, AtO = pi / 4 * (PHYS.diamColComb * 1e-3)^2; end
+csc = PHYS.cstarCarb; if ~isfinite(csc), csc = cs; end
+cso = PHYS.cstarComb; if ~isfinite(cso), cso = cs; end
+Pf = Pf_bar * 1e5; if ~lignes_absolu, Pf = Pf + pa; end
+Po = Po_bar * 1e5; if ~lignes_absolu, Po = Po + pa; end
+P_ref = max(Pc, pa);
+if isfinite(Pf) && isfinite(AtC) && isfinite(csc) && csc > 0 && (~isfinite(ratio_c) || Pf > ratio_c * P_ref)
+    Q.mdot_carb = Pf * AtC / csc;
+end
+if isfinite(Po) && isfinite(AtO) && isfinite(cso) && cso > 0 && (~isfinite(ratio_c) || Po > ratio_c * P_ref)
+    Q.mdot_comb = Po * AtO / cso;
+end
+
+% Repli : modèle orifice subsonique CdA (ancien comportement)
+dpf = (Pf_bar - Pc_bar) * 1e5; dpo = (Po_bar - Pc_bar) * 1e5;
+if ~isfinite(Q.mdot_carb) && isfinite(PHYS.CdA_carb) && isfinite(PHYS.rho_carb) && dpf > 0
+    Q.mdot_carb = PHYS.CdA_carb * 1e-6 * sqrt(2 * PHYS.rho_carb * dpf);
+end
+if ~isfinite(Q.mdot_comb) && isfinite(PHYS.CdA_comb) && isfinite(PHYS.rho_comb) && dpo > 0
+    Q.mdot_comb = PHYS.CdA_comb * 1e-6 * sqrt(2 * PHYS.rho_comb * dpo);
+end
+
+% Le débit total injecté par les cols amont fixe le débit massique (il remplace
+% l'évaluation théorique au col d'éjection à la pression chambre).
+if isfinite(Q.mdot_carb) && isfinite(Q.mdot_comb)
+    Q.mdot_col = Q.mdot_carb + Q.mdot_comb;
+elseif isfinite(Q.mdot_carb)
+    Q.mdot_col = Q.mdot_carb;
+elseif isfinite(Q.mdot_comb)
+    Q.mdot_col = Q.mdot_comb;
+end
+
 corr = 0; if isfinite(PHYS.pSortie) && isfinite(Ae), corr = (PHYS.pSortie - pa) * Ae; end
 if isfinite(Q.mdot_col) && Q.mdot_col > 0 && isfinite(F)
     Q.c_eq = F / Q.mdot_col; Q.Isp = Q.c_eq / G0; Q.u_poussee = (F - corr) / Q.mdot_col;
@@ -1016,13 +1080,6 @@ if isfinite(Q.mdot_col) && Q.mdot_col > 0 && isfinite(F)
 end
 if isfinite(rho_e) && rho_e > 0 && isfinite(Ae) && isfinite(F) && F - corr > 0
     Q.u_bos_qdm = sqrt((F - corr) / (rho_e * Ae)); Q.mdot_bos = rho_e * Ae * Q.u_bos_qdm;
-end
-dpf = (Pf_bar - Pc_bar) * 1e5; dpo = (Po_bar - Pc_bar) * 1e5;
-if isfinite(PHYS.CdA_carb) && isfinite(PHYS.rho_carb) && dpf > 0
-    Q.mdot_carb = PHYS.CdA_carb * 1e-6 * sqrt(2 * PHYS.rho_carb * dpf);
-end
-if isfinite(PHYS.CdA_comb) && isfinite(PHYS.rho_comb) && dpo > 0
-    Q.mdot_comb = PHYS.CdA_comb * 1e-6 * sqrt(2 * PHYS.rho_comb * dpo);
 end
 end
 

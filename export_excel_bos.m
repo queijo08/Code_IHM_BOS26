@@ -30,10 +30,30 @@ if isnan(cs) && all(isfinite([R.phys.gamma R.phys.Rgaz R.phys.Tc]))
 end
 pa = R.phys.Patm;
 
+% Cols soniques amont (carburant / comburant) : débits fixés en amont de la chambre
+AtC = NaN; AtO = NaN;
+if isfield(R.phys, 'diamColCarb') && isfinite(R.phys.diamColCarb) && R.phys.diamColCarb > 0
+    AtC = pi / 4 * (R.phys.diamColCarb * 1e-3)^2;
+end
+if isfield(R.phys, 'diamColComb') && isfinite(R.phys.diamColComb) && R.phys.diamColComb > 0
+    AtO = pi / 4 * (R.phys.diamColComb * 1e-3)^2;
+end
+cstarC = cs; cstarO = cs;
+if isfield(R.phys, 'cstarCarb') && isfinite(R.phys.cstarCarb), cstarC = R.phys.cstarCarb; end
+if isfield(R.phys, 'cstarComb') && isfinite(R.phys.cstarComb), cstarO = R.phys.cstarComb; end
+lignes_absolu = true;
+if isfield(R, 'lignes_absolu') && ~isempty(R.lignes_absolu) && all(isfinite(R.lignes_absolu))
+    lignes_absolu = logical(R.lignes_absolu);
+end
+ratio_c = NaN;
+if isfield(R.phys, 'gamma') && isfinite(R.phys.gamma)
+    ratio_c = (2 / (R.phys.gamma + 1))^(-R.phys.gamma / (R.phys.gamma - 1));
+end
+
 % --- Feuille 1 : Valeurs Moyennes par tir ---
 entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Comburant [bar]', ...
                'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', 'Demi-angle du jet [°]', ...
-               'Débit en sortie de buse [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
+               'Débit massique injecté (cols amont) [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
                'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]'};
 
 num_p = 1;
@@ -89,7 +109,7 @@ end
 % --- Feuille 2 : Evolution Temporelle par tir ---
 entetes_temp = {'Temps [s]', 'Accélération Z [G]', 'Pression Carburant [bar]', ...
                 'Pression Comburant [bar]', 'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', ...
-                'Demi-angle du jet [°]', 'Débit en sortie de buse [kg/s]', ...
+                'Demi-angle du jet [°]', 'Débit massique injecté (cols amont) [kg/s]', ...
                 'Vitesse d''éjection des gaz [m/s]'};
 
 writecell({sprintf('%s : Parabole %d - Essai %s - %s - %s', R.nom, num_p, grav_p, carb_p, comb_p)}, ...
@@ -147,13 +167,31 @@ for k = 1:n_img
         end
     end
 
-    % Débit massique instantané en sortie de buse [kg/s]
-    mdot_buse_k = NaN;
+    % Débit massique total injecté [kg/s] : cols soniques amont (carburant + comburant)
+    % si leurs diamètres sont fournis, sinon débit sonique théorique au col d'éjection
+    Pc_abs_Pa = NaN;
     if isfinite(pc_k) && isfinite(At) && isfinite(cs) && cs > 0
         Pc_abs_Pa = pc_k * 1e5;
         if ~absolu
             Pc_abs_Pa = Pc_abs_Pa + pa;
         end
+    end
+    m_c = NaN; m_o = NaN;
+    if isfinite(pf_k) && isfinite(AtC) && isfinite(cstarC) && cstarC > 0
+        Pf_abs = pf_k * 1e5; if ~lignes_absolu, Pf_abs = Pf_abs + pa; end
+        if ~isfinite(ratio_c) || Pf_abs > ratio_c * max(Pc_abs_Pa, pa)
+            m_c = Pf_abs * AtC / cstarC;
+        end
+    end
+    if isfinite(po_k) && isfinite(AtO) && isfinite(cstarO) && cstarO > 0
+        Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
+        if ~isfinite(ratio_c) || Po_abs > ratio_c * max(Pc_abs_Pa, pa)
+            m_o = Po_abs * AtO / cstarO;
+        end
+    end
+    if isfinite(m_c) || isfinite(m_o)
+        mdot_buse_k = sum([m_c m_o], 'omitnan');
+    elseif isfinite(Pc_abs_Pa)
         mdot_buse_k = Pc_abs_Pa * At / cs;
     end
 
