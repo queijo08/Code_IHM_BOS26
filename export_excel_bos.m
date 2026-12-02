@@ -56,7 +56,8 @@ entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Com
                'Débit massique injecté (cols amont) [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
                'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]', ...
                'Débit col carburant [g/s]', 'Débit col comburant [g/s]', ...
-               'Vitesse axiale à l''origine u_0 [m/s]', 'Débit de sortie (F/u_0) [g/s]'};
+               'Vitesse axiale à l''origine u_0 [m/s]', 'Débit de sortie (F/u_0) [g/s]', ...
+               'Demi-largeur du déficit à l''origine [mm]'};
 
 num_p = 1;
 grav_p = R.config_g;
@@ -101,6 +102,10 @@ for idx = 1:3
         if ismember('u_axe_origine_ms', R.bilan.Properties.VariableNames)
             writematrix([b.u_axe_origine_ms, b.mdot_sortie_gps], fichier_xlsx, ...
                         'Sheet', 'Valeurs Moyennes par tir', 'Range', sprintf('O%d:P%d', row, row));
+        end
+        if ismember('demi_largeur_deficit_mm', R.bilan.Properties.VariableNames)
+            writematrix(b.demi_largeur_deficit_mm, fichier_xlsx, ...
+                        'Sheet', 'Valeurs Moyennes par tir', 'Range', sprintf('Q%d', row));
         end
     end
     % Vitesse d'éjection des gaz [m/s] = (Poussée [kg] * g0) / Débit buse [kg/s]
