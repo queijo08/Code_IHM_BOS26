@@ -13,9 +13,13 @@ function R = calcul_bos_tir(dossier, varargin)
 %
 % Le débit massique total est fixé par les cols soniques AMONT (avant la chambre),
 % alimentés par les pressions des lignes carburant/comburant :
-%   mdot = P_ligne_abs * At_col / c*  (paramètres 'diamColCarb'/'diamColComb' et
-%   'cstarCarb'/'cstarComb'). Sans ces diamètres, repli sur le débit sonique
-%   théorique au col d'éjection (Pc * At / c*) comme auparavant.
+%   Débit isentropique sonique par col amont (gaz parfait, col supposé sonique) :
+%   mdot_col = P0_abs * At * sqrt(gamma/(R*T0)) * (2/(gamma+1))^((gamma+1)/(2*(gamma-1)))
+%   soit mdot = P0_abs * At / c*. Diamètres 'diamColCarb'/'diamColComb' (scalaire ou
+%   vecteur si plusieurs cols par ligne), c* spécifiques 'cstarCarb'/'cstarComb'.
+%   Le débit d'éjection total est la somme des débits des cols amont.
+%   Sans ces diamètres, repli sur le débit sonique théorique au col d'éjection
+%   (Pc * At / c*) comme auparavant.
 
 p = inputParser;
 p.StructExpand = false;
@@ -614,6 +618,10 @@ for idx_c = 1:nT
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
         nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f')); %#ok<AGROW>
 end
+if ~(isnumeric(PHYS.diamColCarb) && ~isempty(PHYS.diamColCarb) && all(PHYS.diamColCarb(:) > 0)) && ...
+   ~(isnumeric(PHYS.diamColComb) && ~isempty(PHYS.diamColComb) && all(PHYS.diamColComb(:) > 0))
+    L{end+1} = 'Attention : diamètres des cols amont non fournis -> débit calculé par repli sur Pc * At / c* (col d''éjection).'; %#ok<AGROW>
+end
 texte = strjoin(L, newline);
 fprintf('%s\n', texte);
 
@@ -967,26 +975,30 @@ u_map   = imgaussfilt(u_map,   [1.5 3]);
 % Vitesse transversale v(x,y) par conservation de masse axisymétrique :
 % d/dr(r * rho * v) = - r * d/dx(rho * u)
 flux_x = double(rho_map) .* double(u_map);
-[~, dflux_dx] = gradient(flux_x, dx_m);
+dflux_dx = zeros(H, W);
+dflux_dx(:, 2:end-1) = (flux_x(:, 3:end) - flux_x(:, 1:end-2)) / (2 * dx_m);
+dflux_dx(:, 1) = (flux_x(:, 2) - flux_x(:, 1)) / dx_m;
+dflux_dx(:, end) = (flux_x(:, end) - flux_x(:, end-1)) / dx_m;
 for x = 1:W
     yc = yc_x(x);
     r_signed = double(y_vec) - yc;
     r_abs = abs(r_signed);
     rho_col = max(double(rho_map(:, x)), 0.05 * rho_inf);
-    integrand = r_abs .* dflux_dx(:, x);
+    r_m_abs = r_abs * dx_m;
+    integrand = r_m_abs .* dflux_dx(:, x);
     % Intégration de 0 vers +r (en dessous de l'axe) et de 0 vers -r (au dessus)
     idx_bas  = find(y_vec >= round(yc));
     idx_haut = flipud(find(y_vec < round(yc)));
     if numel(idx_bas) >= 2
-        int_bas = cumtrapz(r_abs(idx_bas) * dx_m, integrand(idx_bas));
-        denom_b = max(r_abs(idx_bas) * dx_m, dx_m) .* rho_col(idx_bas);
+        int_bas = cumtrapz(r_m_abs(idx_bas), integrand(idx_bas));
+        denom_b = max(r_m_abs(idx_bas), dx_m) .* rho_col(idx_bas);
         v_b = -int_bas ./ denom_b;
         v_b(1) = 0;
         v_map(idx_bas, x) = single(v_b);
     end
     if numel(idx_haut) >= 2
-        int_haut = cumtrapz(r_abs(idx_haut) * dx_m, integrand(idx_haut));
-        denom_h  = max(r_abs(idx_haut) * dx_m, dx_m) .* rho_col(idx_haut);
+        int_haut = cumtrapz(r_m_abs(idx_haut), integrand(idx_haut));
+        denom_h  = max(r_m_abs(idx_haut), dx_m) .* rho_col(idx_haut);
         v_h = int_haut ./ denom_h; % signe opposé vers le haut (y décroissant)
         v_map(idx_haut, x) = single(v_h);
     end
@@ -1039,19 +1051,18 @@ if isfinite(cs) && isfinite(At) && isfinite(Pc), Q.mdot_col = Pc * At / cs; end
 % (rapport de pression supérieur au rapport critique).
 ratio_c = NaN;
 if isfinite(PHYS.gamma), ratio_c = (2 / (PHYS.gamma + 1))^(-PHYS.gamma / (PHYS.gamma - 1)); end
-AtC = NaN; AtO = NaN;
-if isfinite(PHYS.diamColCarb) && PHYS.diamColCarb > 0, AtC = pi / 4 * (PHYS.diamColCarb * 1e-3)^2; end
-if isfinite(PHYS.diamColComb) && PHYS.diamColComb > 0, AtO = pi / 4 * (PHYS.diamColComb * 1e-3)^2; end
+AtC = aire_cols(PHYS.diamColCarb);
+AtO = aire_cols(PHYS.diamColComb);
 csc = PHYS.cstarCarb; if ~isfinite(csc), csc = cs; end
 cso = PHYS.cstarComb; if ~isfinite(cso), cso = cs; end
 Pf = Pf_bar * 1e5; if ~lignes_absolu, Pf = Pf + pa; end
 Po = Po_bar * 1e5; if ~lignes_absolu, Po = Po + pa; end
 P_ref = max(Pc, pa);
-if isfinite(Pf) && isfinite(AtC) && isfinite(csc) && csc > 0 && (~isfinite(ratio_c) || Pf > ratio_c * P_ref)
-    Q.mdot_carb = Pf * AtC / csc;
+if isfinite(Pf) && isfinite(AtC) && (~isfinite(ratio_c) || Pf > ratio_c * P_ref)
+    Q.mdot_carb = debit_sonique(Pf, AtC, PHYS.gamma, PHYS.Rgaz, PHYS.Tc, csc);
 end
-if isfinite(Po) && isfinite(AtO) && isfinite(cso) && cso > 0 && (~isfinite(ratio_c) || Po > ratio_c * P_ref)
-    Q.mdot_comb = Po * AtO / cso;
+if isfinite(Po) && isfinite(AtO) && (~isfinite(ratio_c) || Po > ratio_c * P_ref)
+    Q.mdot_comb = debit_sonique(Po, AtO, PHYS.gamma, PHYS.Rgaz, PHYS.Tc, cso);
 end
 
 % Repli : modèle orifice subsonique CdA (ancien comportement)
@@ -1080,6 +1091,25 @@ if isfinite(Q.mdot_col) && Q.mdot_col > 0 && isfinite(F)
 end
 if isfinite(rho_e) && rho_e > 0 && isfinite(Ae) && isfinite(F) && F - corr > 0
     Q.u_bos_qdm = sqrt((F - corr) / (rho_e * Ae)); Q.mdot_bos = rho_e * Ae * Q.u_bos_qdm;
+end
+end
+
+function At = aire_cols(d)
+At = NaN;
+if isnumeric(d) && ~isempty(d) && all(isfinite(d(:))) && all(d(:) > 0)
+    At = pi / 4 * sum((d(:) * 1e-3).^2);
+end
+end
+
+function m = debit_sonique(P0_abs, At, gamma, Rgaz, T0, cstar)
+% Débit massique sonique isentropique (gaz parfait) au col.
+m = NaN;
+if ~(isfinite(At) && At > 0 && isfinite(P0_abs) && P0_abs > 0), return; end
+if isfinite(cstar) && cstar > 0
+    m = P0_abs * At / cstar;
+elseif isfinite(gamma) && isfinite(Rgaz) && isfinite(T0) && gamma > 1 && Rgaz > 0 && T0 > 0
+    Gam = sqrt(gamma) * (2 / (gamma + 1))^((gamma + 1) / (2 * (gamma - 1)));
+    m = P0_abs * At * Gam / sqrt(Rgaz * T0);
 end
 end
 
@@ -1233,7 +1263,7 @@ u_pred = A ./ z;
 rel = sqrt(mean((u_pred - uf).^2)) / umax;
 F.A = A; F.x0 = x0f; F.umax = umax; F.x_umax = x(im);
 F.seuil = seuil; F.x_seuil = x0f + A / (seuil * umax);
-F.x_fit = linspace(x(im), x(end), 400);
+F.x_fit = linspace(x(im), max(x(end), F.x_seuil), 400);
 F.u_fit = A ./ (F.x_fit - x0f);
 F.u_fit(~isfinite(F.u_fit) | F.u_fit > 2 * umax | F.u_fit < 0) = NaN;
 F.ok = isfinite(A) && isfinite(x0f) && x0f < xf(1) && rel < 0.25;
