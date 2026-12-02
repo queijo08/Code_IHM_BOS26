@@ -12,7 +12,9 @@ else
 end
 
 if nargin < 2 || isempty(fichier_xlsx)
-    fichier_xlsx = fullfile(R.sortie, [R.nom '_Post_Traitement_Global.xlsx']);
+    nom_f = R.nom;
+    if isfield(R, 'nom_fich'), nom_f = R.nom_fich; end
+    fichier_xlsx = fullfile(R.sortie, [nom_f '_Post_Traitement_Global.xlsx']);
 end
 if exist(fichier_xlsx, 'file')
     delete(fichier_xlsx);
@@ -30,8 +32,10 @@ pa = R.phys.Patm;
 
 % --- Feuille 1 : Valeurs Moyennes par tir ---
 entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Comburant [bar]', ...
-               'Pression Chambre [bar]', 'Poussée [g]', 'Demi-angle du jet [°]', ...
-               'Débit en sortie de buse [kg/s]', 'Vitesse d''éjection des gaz [m/s]'};
+               'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', 'Demi-angle du jet [°]', ...
+               'Débit en sortie de buse [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
+               'Origine virtuelle du jet x_0 [cm]', 'Position u = 5% u_max [cm]', ...
+               'Position u = 1% u_max [cm]'};
 
 num_p = 1;
 grav_p = R.config_g;
@@ -44,8 +48,8 @@ if isfield(R, 'parabole') && isfield(R.parabole, 'num') && ~isempty(R.parabole.n
     comb_p = R.parabole.comburant;
 end
 
-writecell({sprintf('Parabole %d : Essai %s - Moyenné sur %d tir(s)   %s - %s', ...
-            num_p, grav_p, height(R.bilan), carb_p, comb_p)}, ...
+writecell({sprintf('%s : Parabole %d - Essai %s - Moyenné sur %d tir(s)   %s - %s', ...
+            R.nom, num_p, grav_p, height(R.bilan), carb_p, comb_p)}, ...
           fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', 'Range', 'B6');
 writecell(entetes_moy, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', 'Range', 'C7');
 
@@ -64,6 +68,11 @@ for idx = 1:3
                 b.poussee_g, b.demi_angle_deg, mdot_buse_kgs];
         writematrix(vals, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', ...
                     'Range', sprintf('C%d:I%d', row, row));
+        if ismember('fit_x0_cm', R.bilan.Properties.VariableNames)
+            fit_vals = [b.fit_x0_cm, b.x_seuil_5pct_cm, b.x_seuil_1pct_cm];
+            writematrix(fit_vals, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', ...
+                        'Range', sprintf('K%d:M%d', row, row));
+        end
     end
     % Vitesse d'éjection des gaz [m/s] = (Poussée [kg] * g0) / Débit buse [kg/s]
     writecell({sprintf('=%s((G%d/1000)*980665/100000/I%d%s"")', fn_err, row, row, sep)}, fichier_xlsx, ...
@@ -80,11 +89,11 @@ end
 
 % --- Feuille 2 : Evolution Temporelle par tir ---
 entetes_temp = {'Temps [s]', 'Accélération Z [G]', 'Pression Carburant [bar]', ...
-                'Pression Comburant [bar]', 'Pression Chambre [bar]', 'Poussée [g]', ...
+                'Pression Comburant [bar]', 'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', ...
                 'Demi-angle du jet [°]', 'Débit en sortie de buse [kg/s]', ...
                 'Vitesse d''éjection des gaz [m/s]'};
 
-writecell({sprintf('Parabole %d : Essai %s - %s - %s', num_p, grav_p, carb_p, comb_p)}, ...
+writecell({sprintf('%s : Parabole %d - Essai %s - %s - %s', R.nom, num_p, grav_p, carb_p, comb_p)}, ...
           fichier_xlsx, 'Sheet', 'Evolution Temporelle par tir', 'Range', 'B4');
 writecell(entetes_temp, fichier_xlsx, 'Sheet', 'Evolution Temporelle par tir', 'Range', 'C5');
 
@@ -109,6 +118,7 @@ if ~isempty(d)
     end
 end
 
+a_poussee_norm = ismember('poussee_norm_g', tab.Properties.VariableNames);
 bloc = cell(n_img, 10);   % colonnes B..K
 for k = 1:n_img
     row = 5 + k;
@@ -123,6 +133,10 @@ for k = 1:n_img
         if ismember('Valeur Masse / Poussée (g)', d.Properties.VariableNames)
             pouss_k = d.('Valeur Masse / Poussée (g)')(idx_c) - base_poussee;
         end
+    end
+    % Poussée normalisée calculée dans calcul_bos_tir (tare = 5 mesures amont de chaque tir)
+    if a_poussee_norm && isfinite(tab.poussee_norm_g(k))
+        pouss_k = tab.poussee_norm_g(k);
     end
 
     ang_k = R.demi_angles(1);

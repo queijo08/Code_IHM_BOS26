@@ -1,40 +1,45 @@
 function ihm_depouillement_bos()
 % IHM_DEPOUILLEMENT_BOS Interface utilisateur simplifiée pour le dépouillement BOS.
 
-fig = uifigure('Name', 'IHM Dépouillement BOS', 'Position', [100 100 620 400]);
+fig = uifigure('Name', 'IHM Dépouillement BOS', 'Position', [100 100 620 440]);
 
 uilabel(fig, 'Text', 'IHM DÉPOUILLEMENT BOS', 'FontSize', 18, 'FontWeight', 'bold', ...
-        'Position', [20 350 400 30]);
+        'Position', [20 390 400 30]);
 
 % 1. Tirs multiples ? (Oui / Non)
-uilabel(fig, 'Text', '1. Tirs multiples ?', 'Position', [20 305 180 22], 'FontWeight', 'bold');
+uilabel(fig, 'Text', '1. Tirs multiples ?', 'Position', [20 345 180 22], 'FontWeight', 'bold');
 ddMulti = uidropdown(fig, 'Items', {'NON (1 tir)', 'OUI (plusieurs tirs)'}, ...
-                     'Position', [210 305 200 24], 'ValueChangedFcn', @(~,~) maj_ui());
+                     'Position', [210 345 200 24], 'ValueChangedFcn', @(~,~) maj_ui());
 
 % 2. Dossier frames et fichier .csv de l'essai
-uilabel(fig, 'Text', '2. Dossier frames (.tiff) :', 'Position', [20 260 180 22], 'FontWeight', 'bold');
-edtDossier = uieditfield(fig, 'text', 'Position', [210 260 310 24]);
-uibutton(fig, 'Text', 'Parcourir', 'Position', [528 260 72 24], ...
+uilabel(fig, 'Text', '2. Dossier frames (.tiff) :', 'Position', [20 300 180 22], 'FontWeight', 'bold');
+edtDossier = uieditfield(fig, 'text', 'Position', [210 300 310 24]);
+uibutton(fig, 'Text', 'Parcourir', 'Position', [528 300 72 24], ...
          'ButtonPushedFcn', @(~,~) choisir_dossier());
 
-uilabel(fig, 'Text', '    Fichier capteurs (.csv) :', 'Position', [20 225 180 22], 'FontWeight', 'bold');
-edtCsv = uieditfield(fig, 'text', 'Position', [210 225 310 24]);
-uibutton(fig, 'Text', 'Parcourir', 'Position', [528 225 72 24], ...
+uilabel(fig, 'Text', '    Fichier capteurs (.csv) :', 'Position', [20 265 180 22], 'FontWeight', 'bold');
+edtCsv = uieditfield(fig, 'text', 'Position', [210 265 310 24]);
+uibutton(fig, 'Text', 'Parcourir', 'Position', [528 265 72 24], ...
          'ButtonPushedFcn', @(~,~) choisir_csv());
 
 % 3. Quel tir / quels tirs ?
-lblTirs = uilabel(fig, 'Text', '3. Quel tir ? (ex: 1, 2 ou 3)', 'Position', [20 180 190 22], 'FontWeight', 'bold');
-edtTirs = uieditfield(fig, 'text', 'Value', '1', 'Position', [210 180 150 24]);
-cbTousTirs = uicheckbox(fig, 'Text', 'Tous les tirs dispo', 'Position', [375 180 160 24], ...
+lblTirs = uilabel(fig, 'Text', '3. Quel tir ? (ex: 1, 2 ou 3)', 'Position', [20 220 190 22], 'FontWeight', 'bold');
+edtTirs = uieditfield(fig, 'text', 'Value', '1', 'Position', [210 220 150 24]);
+cbTousTirs = uicheckbox(fig, 'Text', 'Tous les tirs dispo', 'Position', [375 220 160 24], ...
                         'Visible', 'off', 'ValueChangedFcn', @(~,~) maj_ui());
 
 % 4. Vidéo récapitulative ?
-uilabel(fig, 'Text', '4. Vidéo récapitulative ?', 'Position', [20 135 180 22], 'FontWeight', 'bold');
-cbVideo = uicheckbox(fig, 'Text', 'Générer la vidéo (.mp4)', 'Position', [210 135 220 24], 'Value', true);
+uilabel(fig, 'Text', '4. Vidéo récapitulative ?', 'Position', [20 175 180 22], 'FontWeight', 'bold');
+cbVideo = uicheckbox(fig, 'Text', 'Générer la vidéo (.mp4)', 'Position', [210 175 220 24], 'Value', true);
+
+% 5. Nom de l'essai / du tir (utilisé dans les titres de toutes les figures et graphiques)
+uilabel(fig, 'Text', '5. Nom de l''essai / du tir :', 'Position', [20 130 190 22], 'FontWeight', 'bold');
+edtNom = uieditfield(fig, 'text', 'Position', [210 130 310 24], ...
+                     'Placeholder', 'Ex : Parabole 3 (2g/Face à Face)');
 
 uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
          'FontSize', 13, 'FontWeight', 'bold', ...
-         'Position', [20 50 580 45], 'ButtonPushedFcn', @(~,~) lancer());
+         'Position', [20 45 580 45], 'ButtonPushedFcn', @(~,~) lancer());
 
     function maj_ui()
         multi = startsWith(ddMulti.Value, 'OUI');
@@ -90,10 +95,11 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
             R = calcul_bos_tir(dossier_img, ...
                 'csv', fichier_csv, ...
                 'tirs_cibles', tirs_cibles, ...
+                'nom_essai', strtrim(edtNom.Value), ...
                 'video', cbVideo.Value);
             xlsx_out = export_excel_bos(R);
             close(dlg);
-            uialert(fig, sprintf('Traitement terminé.\nExcel exporté :\n%s', xlsx_out), 'Succès', 'Icon', 'success');
+            uialert(fig, sprintf('Traitement terminé.\nEssai : %s\nExcel exporté :\n%s', R.nom, xlsx_out), 'Succès', 'Icon', 'success');
         catch ME
             if isvalid(dlg), close(dlg); end
             uialert(fig, ME.message, 'Erreur pendant le dépouillement');
