@@ -23,6 +23,15 @@ function R = calcul_bos_tir(dossier, varargin)
 %   Débit de sortie (quantité de mouvement) : mdot_sortie = (F - correction_pression)
 %   / u_axe(x = 0), avec u_axe(0) la vitesse axiale moyenne à l'origine du jet (champ
 %   BOS moyen du tir). Il est nul hors des fenêtres d'ouverture des électrovannes.
+%
+%   Echelle du champ de vitesse reconstruit : la forme u(r) est le profil de déficit
+%   de densité (proxy de la concentration en gaz éjecté, max à l'axe), et la
+%   normalisation par la poussée (int(rho u² dA) = F) utilise une densité de MELANGE
+%   PHYSIQUE rho = rho_air - c*(rho_air - rho_gaz), avec rho_gaz = Patm/(R*T0) et c la
+%   concentration normalisée par le déficit maximal du champ (dilution en aval
+%   respectée). L'échelle ne dépend ainsi plus de l'amplitude calibrée BOS (Gf, ZD,
+%   K), mais uniquement de la largeur mesurée du jet : une erreur de calibration
+%   d'amplitude ne biaise plus u, mdot_sortie = F/u_0 ni Isp.
 
 p = inputParser;
 p.StructExpand = false;
@@ -977,23 +986,58 @@ if nnz(valides) >= 5
 else
     yc_x = repmat(axe_defaut, 1, W);
 end
+% passe 1 : profils radiaux par colonne, deficit global D0 et regime du jet
+prof_r = cell(1, W); prof_drho = cell(1, W); prof_def = cell(1, W); prof_lum = false(1, W);
+D0 = 0;
 for x = 1:W
     pr = dy_lisse(:, x); if all(pr == 0), continue; end
     yc = yc_x(x); [r, drho] = densite_radiale_col(pr, yc, Gf); if isempty(r), continue; end
+    prof_r{x} = r; prof_drho{x} = drho;
+    deficit = max(-drho, 0);
+    if max(deficit) < 0.05 * (max(abs(drho)) + eps)
+        deficit = max(drho, 0);
+    else
+        prof_lum(x) = true;
+    end
+    prof_def{x} = deficit;
+    D0 = max(D0, max(deficit));
+end
+% densite physique du gaz ejecte a la pression ambiante (helium : Patm/(R*T0))
+rho_gaz = NaN;
+if isfinite(PHYS.Patm) && isfinite(PHYS.R) && isfinite(PHYS.T0)
+    rho_gaz = PHYS.Patm / (PHYS.R * PHYS.T0);
+end
+if ~(isfinite(rho_gaz) && rho_gaz > 0 && D0 > 0 && rho_gaz < rho_inf)
+    rho_gaz = NaN;
+end
+
+% passe 2 : cartes de densite et de vitesse
+for x = 1:W
+    pr = dy_lisse(:, x); if all(pr == 0), continue; end
+    if isempty(prof_r{x}), continue; end
+    yc = yc_x(x);
+    r = prof_r{x}; drho = prof_drho{x};
     r_col = abs(y_vec - yc); dr_col = interp1(r, drho, r_col, 'linear', 0);
     rho_rad = max(rho_inf + drho, 0.05 * rho_inf); rho_col = max(rho_inf + dr_col, 0.05 * rho_inf);
     rho_map(:, x) = single(rho_col);
-    phi_r = smoothdata(abs(drho), 'gaussian', 9); pmax = max(phi_r); if pmax <= 0, continue; end
+    phi_r = smoothdata(prof_def{x}, 'gaussian', 9); pmax = max(phi_r); if pmax <= 0, continue; end
     phi_r = phi_r / pmax; r_m = r * dx_m;
+    % melange physique : l'echelle ne depend que de la forme (largeur), pas de
+    % l'amplitude calibree BOS ; la dilution en aval est respectee via D0
+    if prof_lum(x) && isfinite(rho_gaz)
+        rho_phys = rho_inf - (phi_r * (pmax / D0)) * (rho_inf - rho_gaz);
+    else
+        rho_phys = rho_rad;
+    end
     if numel(r_m) >= 2
         if isfinite(F_eff) && F_eff > 0
-            integrale_qdm = 2 * pi * trapz(r_m, rho_rad .* (phi_r.^2) .* r_m);
+            integrale_qdm = 2 * pi * trapz(r_m, rho_phys .* (phi_r.^2) .* r_m);
             if integrale_qdm > 0
                 U0 = sqrt(F_eff / integrale_qdm);
                 u_map(:, x) = single(U0 * interp1(r, phi_r, r_col, 'linear', 0));
             end
         elseif isfinite(mdot_col) && mdot_col > 0
-            integrale_masse = 2 * pi * trapz(r_m, rho_rad .* phi_r .* r_m);
+            integrale_masse = 2 * pi * trapz(r_m, rho_phys .* phi_r .* r_m);
             if integrale_masse > 0
                 U0 = mdot_col / integrale_masse;
                 u_map(:, x) = single(U0 * interp1(r, phi_r, r_col, 'linear', 0));
