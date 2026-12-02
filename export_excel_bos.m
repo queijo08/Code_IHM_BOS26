@@ -55,7 +55,8 @@ entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Com
                'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', 'Demi-angle du jet [°]', ...
                'Débit massique injecté (cols amont) [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
                'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]', ...
-               'Débit col carburant [g/s]', 'Débit col comburant [g/s]'};
+               'Débit col carburant [g/s]', 'Débit col comburant [g/s]', ...
+               'Vitesse axiale à l''origine u_0 [m/s]', 'Débit de sortie (F/u_0) [g/s]'};
 
 num_p = 1;
 grav_p = R.config_g;
@@ -97,6 +98,10 @@ for idx = 1:3
             writematrix([b.mdot_carb_gps, b.mdot_comb_gps], fichier_xlsx, ...
                         'Sheet', 'Valeurs Moyennes par tir', 'Range', sprintf('M%d:N%d', row, row));
         end
+        if ismember('u_axe_origine_ms', R.bilan.Properties.VariableNames)
+            writematrix([b.u_axe_origine_ms, b.mdot_sortie_gps], fichier_xlsx, ...
+                        'Sheet', 'Valeurs Moyennes par tir', 'Range', sprintf('O%d:P%d', row, row));
+        end
     end
     % Vitesse d'éjection des gaz [m/s] = (Poussée [kg] * g0) / Débit buse [kg/s]
     writecell({sprintf('=%s((G%d/1000)*980665/100000/I%d%s"")', fn_err, row, row, sep)}, fichier_xlsx, ...
@@ -114,7 +119,7 @@ end
 % --- Feuille 2 : Evolution Temporelle par tir ---
 entetes_temp = {'Temps [s]', 'Accélération Z [G]', 'Pression Carburant [bar]', ...
                 'Pression Comburant [bar]', 'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', ...
-                'Demi-angle du jet [°]', 'Débit massique injecté (cols amont) [kg/s]', ...
+                'Demi-angle du jet [°]', 'Débit de sortie (F/u_0) [kg/s]', ...
                 'Vitesse d''éjection des gaz [m/s]', ...
                 'Débit col carburant [g/s]', 'Débit col comburant [g/s]'};
 
@@ -146,17 +151,29 @@ end
 a_poussee_norm = ismember('poussee_norm_g', tab.Properties.VariableNames);
 bloc = cell(n_img, 12);   % colonnes B..M
 
-% Débit imposé nul hors des fenêtres d'ouverture des électrovannes
+% Débit imposé nul hors des fenêtres d'ouverture des électrovannes ;
+% u_0 = vitesse axiale à l'origine du jet du tir actif (pour le débit de sortie)
+has_u0 = ismember('u_axe_origine_ms', R.bilan.Properties.VariableNames);
 ev_on = false(n_img, 1);
+u0_frame = nan(n_img, 1);
 for k = 1:n_img
     for it = 1:numel(R.tirs)
         if isfinite(R.tirs(it).t_on) && isfinite(R.tirs(it).t_off) && ...
            tab.t_s(k) >= R.tirs(it).t_on - 1e-9 && tab.t_s(k) <= R.tirs(it).t_off + 1e-9
             ev_on(k) = true;
+            if has_u0
+                pos_b = find(R.bilan.tir == R.tirs(it).num_tir, 1);
+                if ~isempty(pos_b), u0_frame(k) = R.bilan.u_axe_origine_ms(pos_b); end
+            end
             break;
         end
     end
 end
+
+% Correction de pression (nulle par défaut : pSortie = Patm)
+Ae_x = pi / 4 * (R.phys.diamSortie * 1e-3)^2;
+corr_t = 0;
+if isfinite(R.phys.pSortie), corr_t = (R.phys.pSortie - pa) * Ae_x; end
 
 for k = 1:n_img
     row = 5 + k;
@@ -186,35 +203,40 @@ for k = 1:n_img
         end
     end
 
-    % Débit massique total injecté [kg/s] : cols soniques amont (carburant + comburant),
-    % imposé nul lorsque les électrovannes sont fermées
-    m_c = NaN; m_o = NaN; mdot_buse_k = NaN;
+    % Débit de sortie [kg/s] : quantité de mouvement mdot = (F - corr) / u_0, imposé nul
+    % hors des fenêtres d'ouverture des électrovannes ; débits cols amont en comparaison
+    m_c = NaN; m_o = NaN; mdot_buse_k = NaN; mdot_sortie_k = NaN;
     if ~ev_on(k)
-        m_c = 0; m_o = 0; mdot_buse_k = 0;
-    elseif isfinite(pc_k)
-        Pc_abs_t = pc_k * 1e5; if ~absolu, Pc_abs_t = Pc_abs_t + pa; end
-        P_ref_t = max(Pc_abs_t, pa);
-        if isfinite(pf_k) && isfinite(AtC) && (~isfinite(ratio_c) || pf_k * 1e5 > ratio_c * P_ref_t)
-            Pf_abs = pf_k * 1e5; if ~lignes_absolu, Pf_abs = Pf_abs + pa; end
-            m_c = Pf_abs * AtC / cstarC;
+        m_c = 0; m_o = 0; mdot_buse_k = 0; mdot_sortie_k = 0;
+    else
+        if isfinite(pc_k)
+            Pc_abs_t = pc_k * 1e5; if ~absolu, Pc_abs_t = Pc_abs_t + pa; end
+            P_ref_t = max(Pc_abs_t, pa);
+            if isfinite(pf_k) && isfinite(AtC) && (~isfinite(ratio_c) || pf_k * 1e5 > ratio_c * P_ref_t)
+                Pf_abs = pf_k * 1e5; if ~lignes_absolu, Pf_abs = Pf_abs + pa; end
+                m_c = Pf_abs * AtC / cstarC;
+            end
+            if isfinite(po_k) && isfinite(AtO) && (~isfinite(ratio_c) || po_k * 1e5 > ratio_c * P_ref_t)
+                Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
+                m_o = Po_abs * AtO / cstarO;
+            end
+            if isfinite(m_c) || isfinite(m_o)
+                mdot_buse_k = sum([m_c m_o], 'omitnan');
+            end
         end
-        if isfinite(po_k) && isfinite(AtO) && (~isfinite(ratio_c) || po_k * 1e5 > ratio_c * P_ref_t)
-            Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
-            m_o = Po_abs * AtO / cstarO;
-        end
-        if isfinite(m_c) || isfinite(m_o)
-            mdot_buse_k = sum([m_c m_o], 'omitnan');
+        if isfinite(u0_frame(k)) && u0_frame(k) > 0 && isfinite(pouss_k)
+            mdot_sortie_k = (max(pouss_k, 0) * 9.80665 / 1000 - corr_t) / u0_frame(k);
         end
     end
 
-    vals_t = [t_k, az_k, pf_k, po_k, pc_k, pouss_k, ang_k, mdot_buse_k];
+    vals_t = [t_k, az_k, pf_k, po_k, pc_k, pouss_k, ang_k, mdot_sortie_k];
     bloc{k, 1} = sprintf('Frame %d', tab.image(k));
     for j = 1:8
         bloc{k, 1 + j} = vals_t(j);
     end
     bloc{k, 11} = m_c * 1000;
     bloc{k, 12} = m_o * 1000;
-    % Vitesse d'éjection des gaz [m/s] à l'instant k = Poussée [kg] * g0 / Débit buse [kg/s]
+    % Vitesse d'éjection [m/s] à l'instant k = Poussée [kg] * g0 / Débit de sortie [kg/s] (= u_0 par construction)
     bloc{k, 10} = sprintf('=%s((H%d/1000)*980665/100000/J%d%s"")', fn_err, row, row, sep);
 end
 writecell(bloc, fichier_xlsx, 'Sheet', 'Evolution Temporelle par tir', 'Range', 'B6');
