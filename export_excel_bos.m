@@ -34,8 +34,7 @@ pa = R.phys.Patm;
 entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Comburant [bar]', ...
                'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', 'Demi-angle du jet [°]', ...
                'Débit en sortie de buse [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
-               'Origine virtuelle du jet x_0 [cm]', 'Position u = 5% u_max [cm]', ...
-               'Position u = 1% u_max [cm]'};
+               'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]'};
 
 num_p = 1;
 grav_p = R.config_g;
@@ -68,10 +67,10 @@ for idx = 1:3
                 b.poussee_g, b.demi_angle_deg, mdot_buse_kgs];
         writematrix(vals, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', ...
                     'Range', sprintf('C%d:I%d', row, row));
-        if ismember('fit_x0_cm', R.bilan.Properties.VariableNames)
-            fit_vals = [b.fit_x0_cm, b.x_seuil_5pct_cm, b.x_seuil_1pct_cm];
+        if ismember('x_seuil_jet_cm', R.bilan.Properties.VariableNames)
+            fit_vals = [b.fit_x0_cm, b.x_seuil_jet_cm];
             writematrix(fit_vals, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', ...
-                        'Range', sprintf('K%d:M%d', row, row));
+                        'Range', sprintf('K%d:L%d', row, row));
         end
     end
     % Vitesse d'éjection des gaz [m/s] = (Poussée [kg] * g0) / Débit buse [kg/s]
