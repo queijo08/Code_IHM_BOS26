@@ -19,6 +19,10 @@ function R = calcul_bos_tir(dossier, varargin)
 %   'diamColComb' (mm), c* spécifiques 'cstarCarb'/'cstarComb' (hélium par défaut).
 %   Le débit d'éjection total est la somme des deux cols amont. Ces deux diamètres
 %   sont OBLIGATOIRES : tout repli sur le col d'éjection (Pc * At / c*) est supprimé.
+%
+%   Débit de sortie (quantité de mouvement) : mdot_sortie = (F - correction_pression)
+%   / u_axe(x = 0), avec u_axe(0) la vitesse axiale moyenne à l'origine du jet (champ
+%   BOS moyen du tir). Il est nul hors des fenêtres d'ouverture des électrovannes.
 
 p = inputParser;
 p.StructExpand = false;
@@ -419,7 +423,8 @@ B_list = repmat(struct('tir', 0, 't_ouverture_s', NaN, 't_fermeture_s', NaN, ...
     'x_seuil_jet_cm', NaN, ...
     'rho_axe_kgm3', NaN, 'rho_sortie_kgm3', NaN, ...
     'mdot_col_gps', NaN, 'mdot_bos_gps', NaN, 'mdot_carb_gps', NaN, 'mdot_comb_gps', NaN, ...
-    'c_equivalente_ms', NaN, 'Isp_s', NaN, 'u_poussee_ms', NaN, 'u_bos_masse_ms', NaN, 'u_bos_qdm_ms', NaN), 1, nT);
+    'c_equivalente_ms', NaN, 'Isp_s', NaN, 'u_poussee_ms', NaN, 'u_bos_masse_ms', NaN, 'u_bos_qdm_ms', NaN, ...
+    'u_axe_origine_ms', NaN, 'mdot_sortie_gps', NaN), 1, nT);
 
 Prho_cell = cell(1, nT);
 Pu_cell   = cell(1, nT);
@@ -492,6 +497,20 @@ for idx_c = 1:nT
     Fjet = fit_jet_u((1:W) / echelle_cm, u_axe_x, o.seuil_jet);
     Fjet_cell{idx_c} = Fjet;
 
+    % Débit de sortie par quantité de mouvement : mdot = (F - corr) / u_axe(x = 0)
+    i0 = find(isfinite(u_axe_x), 1, 'first');
+    u_axe0 = NaN;
+    if ~isempty(i0)
+        u_axe0 = mean(u_axe_x(i0:min(numel(u_axe_x), i0 + 4)), 'omitnan');
+    end
+    Ae_loc = pi / 4 * (PHYS.diamSortie * 1e-3)^2;
+    corr_loc = 0;
+    if isfinite(PHYS.pSortie), corr_loc = (PHYS.pSortie - PHYS.Patm) * Ae_loc; end
+    mdot_sortie = NaN;
+    if isfinite(u_axe0) && u_axe0 > 0 && isfinite(bl.F)
+        mdot_sortie = (bl.F - corr_loc) / u_axe0;
+    end
+
     % Remplissage du bilan de ce tir (lu ensuite par export_excel_bos)
     Bt = B_list(idx_c);
     Bt.tir = tr.num_tir; Bt.t_ouverture_s = tr.t_on; Bt.t_fermeture_s = tr.t_off;
@@ -508,6 +527,7 @@ for idx_c = 1:nT
     Bt.rho_axe_kgm3 = rho_axe; Bt.rho_sortie_kgm3 = rho_e;
     Bt.mdot_col_gps = Q.mdot_col * 1000; Bt.mdot_bos_gps = Q.mdot_bos * 1000;
     Bt.mdot_carb_gps = Q.mdot_carb * 1000; Bt.mdot_comb_gps = Q.mdot_comb * 1000;
+    Bt.u_axe_origine_ms = u_axe0; Bt.mdot_sortie_gps = mdot_sortie * 1000;
     Bt.c_equivalente_ms = Q.c_eq; Bt.Isp_s = Q.Isp; Bt.u_poussee_ms = Q.u_poussee;
     Bt.u_bos_masse_ms = Q.u_bos_masse; Bt.u_bos_qdm_ms = Q.u_bos_qdm;
     B_list(idx_c) = Bt;
@@ -622,10 +642,12 @@ if ~o.afficher, close(fig_chr); end
 for idx_c = 1:nT
     b = B_list(idx_c);
     L{end+1} = sprintf(['Tir %d : frames %d à %d | demi-angle = %s ° | poussée = %s N (tare %s g) | Pc = %s bar | ' ...
-                        'débit cols = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm'], ...
+                        'débit cols = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm | ' ...
+                        'u_0 = %s m/s | débit sortie = %s g/s'], ...
         b.tir, b.image_debut, b.image_fin, nd(b.demi_angle_deg, '%.2f'), nd(b.poussee_N, '%.3f'), ...
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
-        nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f')); %#ok<AGROW>
+        nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f'), ...
+        nd(b.u_axe_origine_ms, '%.1f'), nd(b.mdot_sortie_gps, '%.3f')); %#ok<AGROW>
 end
 cs_res = PHYS.cstar;
 if ~isfinite(cs_res)
