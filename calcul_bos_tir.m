@@ -1143,7 +1143,8 @@ if ~(span > 0), return; end
 % linéaire par l'origine de 1/u en fonction de (x - x0).
 obj = @(x0) residu_x0(xf, uf, x0);
 lo = xf(1) - 100 * span - 100;
-[x0f, rmin] = fminbnd(obj, lo, xf(1) - 1e-6, 'TolX', max(1e-6, 1e-5 * abs(lo)));
+opts_fit = optimset('TolX', max(1e-6, 1e-5 * abs(lo)));
+[x0f, rmin] = fminbnd(obj, lo, xf(1) - 1e-6, opts_fit);
 if ~isfinite(x0f) || ~isfinite(rmin), return; end
 z = xf - x0f;
 if any(z <= 0), return; end
