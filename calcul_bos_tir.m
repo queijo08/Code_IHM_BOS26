@@ -15,11 +15,10 @@ function R = calcul_bos_tir(dossier, varargin)
 % alimentés par les pressions des lignes carburant/comburant :
 %   Débit isentropique sonique par col amont (gaz parfait, col supposé sonique) :
 %   mdot_col = P0_abs * At * sqrt(gamma/(R*T0)) * (2/(gamma+1))^((gamma+1)/(2*(gamma-1)))
-%   soit mdot = P0_abs * At / c*. Diamètres 'diamColCarb'/'diamColComb' (scalaire ou
-%   vecteur si plusieurs cols par ligne), c* spécifiques 'cstarCarb'/'cstarComb'.
-%   Le débit d'éjection total est la somme des débits des cols amont.
-%   Sans ces diamètres, repli sur le débit sonique théorique au col d'éjection
-%   (Pc * At / c*) comme auparavant.
+%   soit mdot = P0_abs * At / c*. Un seul col par ligne : 'diamColCarb' et
+%   'diamColComb' (mm), c* spécifiques 'cstarCarb'/'cstarComb' (hélium par défaut).
+%   Le débit d'éjection total est la somme des deux cols amont. Ces deux diamètres
+%   sont OBLIGATOIRES : tout repli sur le col d'éjection (Pc * At / c*) est supprimé.
 
 p = inputParser;
 p.StructExpand = false;
@@ -60,6 +59,16 @@ for i = 1:numel(cp_u)
 end
 if isfield(o.phys, 'echelle') && isfinite(o.phys.echelle) && ~isfield(o.phys, 'echelle_1')
     PHYS.echelle_1 = o.phys.echelle;
+end
+
+% Deux cols soniques amont obligatoires (un carburant, un comburant) :
+% le repli sur le col d'éjection (Pc * At / c*) a été supprimé.
+if ~(isscalar(PHYS.diamColCarb) && isfinite(PHYS.diamColCarb) && PHYS.diamColCarb > 0) || ...
+   ~(isscalar(PHYS.diamColComb) && isfinite(PHYS.diamColComb) && PHYS.diamColComb > 0)
+    error('calcul_bos_tir:colsAmontManquants', ...
+          ['Diamètres des cols soniques amont manquants ou invalides : renseignez le col ' ...
+           'carburant ET le col comburant en mm (champs 6 de l''IHM, ex : 1.2). ' ...
+           'Le repli sur le col d''éjection (Pc * At / c*) n''est plus disponible.']);
 end
 
 LISSAGE   = 6;
@@ -618,10 +627,13 @@ for idx_c = 1:nT
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
         nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f')); %#ok<AGROW>
 end
-if ~(isnumeric(PHYS.diamColCarb) && ~isempty(PHYS.diamColCarb) && all(PHYS.diamColCarb(:) > 0)) && ...
-   ~(isnumeric(PHYS.diamColComb) && ~isempty(PHYS.diamColComb) && all(PHYS.diamColComb(:) > 0))
-    L{end+1} = 'Attention : diamètres des cols amont non fournis -> débit calculé par repli sur Pc * At / c* (col d''éjection).'; %#ok<AGROW>
+cs_res = PHYS.cstar;
+if ~isfinite(cs_res)
+    g_res = PHYS.gamma;
+    cs_res = sqrt(PHYS.Rgaz * PHYS.Tc) * (2 / (g_res + 1))^((g_res + 1) / (2 * (g_res - 1))) / sqrt(g_res);
 end
+L{end+1} = sprintf('Cols amont : carburant = %.2f mm | comburant = %.2f mm | c* = %.0f m/s', ...
+                   PHYS.diamColCarb, PHYS.diamColComb, cs_res);
 texte = strjoin(L, newline);
 fprintf('%s\n', texte);
 
@@ -1044,24 +1056,23 @@ if isnan(cs) && all(isfinite([PHYS.gamma PHYS.Rgaz PHYS.Tc]))
     cs = sqrt(PHYS.Rgaz * PHYS.Tc) / Gam;
 end
 Q.cstar = cs;
-if isfinite(cs) && isfinite(At) && isfinite(Pc), Q.mdot_col = Pc * At / cs; end
 
 % Débits fixés par les cols soniques amont (carburant / comburant) :
 % mdot = P_ligne_abs * At_col / c*, seulement si le col est effectivement sonique
 % (rapport de pression supérieur au rapport critique).
 ratio_c = NaN;
 if isfinite(PHYS.gamma), ratio_c = (2 / (PHYS.gamma + 1))^(-PHYS.gamma / (PHYS.gamma - 1)); end
-AtC = aire_cols(PHYS.diamColCarb);
-AtO = aire_cols(PHYS.diamColComb);
+AtC = pi / 4 * (PHYS.diamColCarb * 1e-3)^2;
+AtO = pi / 4 * (PHYS.diamColComb * 1e-3)^2;
 csc = PHYS.cstarCarb; if ~isfinite(csc), csc = cs; end
 cso = PHYS.cstarComb; if ~isfinite(cso), cso = cs; end
 Pf = Pf_bar * 1e5; if ~lignes_absolu, Pf = Pf + pa; end
 Po = Po_bar * 1e5; if ~lignes_absolu, Po = Po + pa; end
 P_ref = max(Pc, pa);
-if isfinite(Pf) && isfinite(AtC) && (~isfinite(ratio_c) || Pf > ratio_c * P_ref)
+if isfinite(Pf) && (~isfinite(ratio_c) || Pf > ratio_c * P_ref)
     Q.mdot_carb = debit_sonique(Pf, AtC, PHYS.gamma, PHYS.Rgaz, PHYS.Tc, csc);
 end
-if isfinite(Po) && isfinite(AtO) && (~isfinite(ratio_c) || Po > ratio_c * P_ref)
+if isfinite(Po) && (~isfinite(ratio_c) || Po > ratio_c * P_ref)
     Q.mdot_comb = debit_sonique(Po, AtO, PHYS.gamma, PHYS.Rgaz, PHYS.Tc, cso);
 end
 
@@ -1091,13 +1102,6 @@ if isfinite(Q.mdot_col) && Q.mdot_col > 0 && isfinite(F)
 end
 if isfinite(rho_e) && rho_e > 0 && isfinite(Ae) && isfinite(F) && F - corr > 0
     Q.u_bos_qdm = sqrt((F - corr) / (rho_e * Ae)); Q.mdot_bos = rho_e * Ae * Q.u_bos_qdm;
-end
-end
-
-function At = aire_cols(d)
-At = NaN;
-if isnumeric(d) && ~isempty(d) && all(isfinite(d(:))) && all(d(:) > 0)
-    At = pi / 4 * sum((d(:) * 1e-3).^2);
 end
 end
 

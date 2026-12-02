@@ -39,9 +39,9 @@ edtNom = uieditfield(fig, 'text', 'Position', [210 170 310 24], ...
 
 % 6. Cols soniques amont (facultatif) : fixent le débit massique injecté
 uilabel(fig, 'Text', '6. Cols amont [mm] :', 'Position', [20 125 190 22], 'FontWeight', 'bold');
-edtColCarb = uieditfield(fig, 'text', 'Position', [210 125 120 24], 'Placeholder', 'Carburant (ex : 1.2)');
-edtColComb = uieditfield(fig, 'text', 'Position', [345 125 120 24], 'Placeholder', 'Comburant (ex : 1.1, 1.2)');
-uilabel(fig, 'Text', '(facultatif)', 'Position', [475 125 80 22], 'FontStyle', 'italic');
+edtColCarb = uieditfield(fig, 'text', 'Position', [210 125 120 24], 'Placeholder', 'Ex : 1.2');
+edtColComb = uieditfield(fig, 'text', 'Position', [345 125 120 24], 'Placeholder', 'Ex : 1.2');
+uilabel(fig, 'Text', '(obligatoires)', 'Position', [475 125 80 22], 'FontStyle', 'italic');
 
 uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
          'FontSize', 13, 'FontWeight', 'bold', ...
@@ -67,15 +67,10 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
 
         function p = phys_utilisateur()
             p = struct();
-            d_c = liste_diam(edtColCarb.Value);
-            d_o = liste_diam(edtColComb.Value);
-            if ~isempty(d_c), p.diamColCarb = d_c; end
-            if ~isempty(d_o), p.diamColComb = d_o; end
-        end
-
-        function d = liste_diam(txt)
-            d = str2double(regexp(strtrim(txt), '[,;\s]+', 'split'));
-            d = d(isfinite(d) & d > 0);
+            d_c = str2double(strrep(strtrim(edtColCarb.Value), ',', '.'));
+            d_o = str2double(strrep(strtrim(edtColComb.Value), ',', '.'));
+            if isfinite(d_c) && d_c > 0, p.diamColCarb = d_c; end
+            if isfinite(d_o) && d_o > 0, p.diamColComb = d_o; end
         end
 
     function choisir_dossier()
@@ -97,6 +92,11 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
         fichier_csv = strtrim(edtCsv.Value);
         if isempty(dossier_img) || ~isfolder(dossier_img)
             uialert(fig, 'Veuillez sélectionner un dossier d''images valide.', 'Dossier manquant');
+            return;
+        end
+        if isempty(strtrim(edtColCarb.Value)) || isempty(strtrim(edtColComb.Value))
+            uialert(fig, ['Veuillez renseigner les diamètres des cols soniques amont en mm ' ...
+                          '(col carburant et col comburant, ex : 1.2).'], 'Cols amont manquants');
             return;
         end
         if cbTousTirs.Value

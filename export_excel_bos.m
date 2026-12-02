@@ -174,31 +174,21 @@ for k = 1:n_img
     end
 
     % Débit massique total injecté [kg/s] : cols soniques amont (carburant + comburant)
-    % si leurs diamètres sont fournis, sinon débit sonique théorique au col d'éjection
-    Pc_abs_Pa = NaN;
-    if isfinite(pc_k) && isfinite(At) && isfinite(cs) && cs > 0
-        Pc_abs_Pa = pc_k * 1e5;
-        if ~absolu
-            Pc_abs_Pa = Pc_abs_Pa + pa;
-        end
-    end
     m_c = NaN; m_o = NaN;
-    if isfinite(pf_k) && isfinite(AtC) && isfinite(cstarC) && cstarC > 0
-        Pf_abs = pf_k * 1e5; if ~lignes_absolu, Pf_abs = Pf_abs + pa; end
-        if ~isfinite(ratio_c) || Pf_abs > ratio_c * max(Pc_abs_Pa, pa)
+    if isfinite(pc_k)
+        Pc_abs_t = pc_k * 1e5; if ~absolu, Pc_abs_t = Pc_abs_t + pa; end
+        P_ref_t = max(Pc_abs_t, pa);
+        if isfinite(pf_k) && isfinite(AtC) && (~isfinite(ratio_c) || pf_k * 1e5 > ratio_c * P_ref_t)
+            Pf_abs = pf_k * 1e5; if ~lignes_absolu, Pf_abs = Pf_abs + pa; end
             m_c = Pf_abs * AtC / cstarC;
         end
-    end
-    if isfinite(po_k) && isfinite(AtO) && isfinite(cstarO) && cstarO > 0
-        Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
-        if ~isfinite(ratio_c) || Po_abs > ratio_c * max(Pc_abs_Pa, pa)
+        if isfinite(po_k) && isfinite(AtO) && (~isfinite(ratio_c) || po_k * 1e5 > ratio_c * P_ref_t)
+            Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
             m_o = Po_abs * AtO / cstarO;
         end
     end
     if isfinite(m_c) || isfinite(m_o)
         mdot_buse_k = sum([m_c m_o], 'omitnan');
-    elseif isfinite(Pc_abs_Pa)
-        mdot_buse_k = Pc_abs_Pa * At / cs;
     end
 
     vals_t = [t_k, az_k, pf_k, po_k, pc_k, pouss_k, ang_k, mdot_buse_k];
@@ -222,7 +212,9 @@ cols_info = {
     'Comburant 4 : 639_D';
     'Comburant 3 : 649_B';
     'Comburant 2 : PAS DE COL';
-    'Col d''éjection : 1,9 mm'
+    'Col d''éjection : 1,9 mm';
+    sprintf('Col carburant (amont) : %.2f mm', R.phys.diamColCarb);
+    sprintf('Col comburant (amont) : %.2f mm', R.phys.diamColComb)
 };
 writecell(cols_info, fichier_xlsx, 'Sheet', 'Schéma Banc, Planning Tir, Cols', 'Range', 'L4');
 fps_est = 10;
