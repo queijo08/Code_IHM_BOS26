@@ -39,8 +39,8 @@ edtNom = uieditfield(fig, 'text', 'Position', [210 170 310 24], ...
 
 % 6. Cols soniques amont (facultatif) : fixent le débit massique injecté
 uilabel(fig, 'Text', '6. Cols amont [mm] :', 'Position', [20 125 190 22], 'FontWeight', 'bold');
-edtColCarb = uieditfield(fig, 'text', 'Position', [210 125 120 24], 'Placeholder', 'Carburant');
-edtColComb = uieditfield(fig, 'text', 'Position', [345 125 120 24], 'Placeholder', 'Comburant');
+edtColCarb = uieditfield(fig, 'text', 'Position', [210 125 120 24], 'Placeholder', 'Carburant (ex : 1.2)');
+edtColComb = uieditfield(fig, 'text', 'Position', [345 125 120 24], 'Placeholder', 'Comburant (ex : 1.1, 1.2)');
 uilabel(fig, 'Text', '(facultatif)', 'Position', [475 125 80 22], 'FontStyle', 'italic');
 
 uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
@@ -67,10 +67,15 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
 
         function p = phys_utilisateur()
             p = struct();
-            d_c = str2double(strtrim(edtColCarb.Value));
-            d_o = str2double(strtrim(edtColComb.Value));
-            if isfinite(d_c) && d_c > 0, p.diamColCarb = d_c; end
-            if isfinite(d_o) && d_o > 0, p.diamColComb = d_o; end
+            d_c = liste_diam(edtColCarb.Value);
+            d_o = liste_diam(edtColComb.Value);
+            if ~isempty(d_c), p.diamColCarb = d_c; end
+            if ~isempty(d_o), p.diamColComb = d_o; end
+        end
+
+        function d = liste_diam(txt)
+            d = str2double(regexp(strtrim(txt), '[,;\s]+', 'split'));
+            d = d(isfinite(d) & d > 0);
         end
 
     function choisir_dossier()

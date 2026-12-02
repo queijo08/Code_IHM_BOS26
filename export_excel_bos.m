@@ -54,7 +54,8 @@ end
 entetes_moy = {'Accélération Z [G]', 'Pression Carburant [bar]', 'Pression Comburant [bar]', ...
                'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', 'Demi-angle du jet [°]', ...
                'Débit massique injecté (cols amont) [kg/s]', 'Vitesse d''éjection des gaz [m/s]', ...
-               'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]'};
+               'Origine virtuelle du jet x_0 [cm]', 'Position u = 10% u_max [cm]', ...
+               'Débit col carburant [g/s]', 'Débit col comburant [g/s]'};
 
 num_p = 1;
 grav_p = R.config_g;
@@ -92,6 +93,10 @@ for idx = 1:3
             writematrix(fit_vals, fichier_xlsx, 'Sheet', 'Valeurs Moyennes par tir', ...
                         'Range', sprintf('K%d:L%d', row, row));
         end
+        if ismember('mdot_carb_gps', R.bilan.Properties.VariableNames)
+            writematrix([b.mdot_carb_gps, b.mdot_comb_gps], fichier_xlsx, ...
+                        'Sheet', 'Valeurs Moyennes par tir', 'Range', sprintf('M%d:N%d', row, row));
+        end
     end
     % Vitesse d'éjection des gaz [m/s] = (Poussée [kg] * g0) / Débit buse [kg/s]
     writecell({sprintf('=%s((G%d/1000)*980665/100000/I%d%s"")', fn_err, row, row, sep)}, fichier_xlsx, ...
@@ -110,7 +115,8 @@ end
 entetes_temp = {'Temps [s]', 'Accélération Z [G]', 'Pression Carburant [bar]', ...
                 'Pression Comburant [bar]', 'Pression Chambre [bar]', 'Poussée normalisée (tare amont) [g]', ...
                 'Demi-angle du jet [°]', 'Débit massique injecté (cols amont) [kg/s]', ...
-                'Vitesse d''éjection des gaz [m/s]'};
+                'Vitesse d''éjection des gaz [m/s]', ...
+                'Débit col carburant [g/s]', 'Débit col comburant [g/s]'};
 
 writecell({sprintf('%s : Parabole %d - Essai %s - %s - %s', R.nom, num_p, grav_p, carb_p, comb_p)}, ...
           fichier_xlsx, 'Sheet', 'Evolution Temporelle par tir', 'Range', 'B4');
@@ -138,7 +144,7 @@ if ~isempty(d)
 end
 
 a_poussee_norm = ismember('poussee_norm_g', tab.Properties.VariableNames);
-bloc = cell(n_img, 10);   % colonnes B..K
+bloc = cell(n_img, 12);   % colonnes B..M
 for k = 1:n_img
     row = 5 + k;
     t_k = tab.t_s(k);
@@ -200,6 +206,8 @@ for k = 1:n_img
     for j = 1:8
         bloc{k, 1 + j} = vals_t(j);
     end
+    bloc{k, 11} = m_c * 1000;
+    bloc{k, 12} = m_o * 1000;
     % Vitesse d'éjection des gaz [m/s] à l'instant k = Poussée [kg] * g0 / Débit buse [kg/s]
     bloc{k, 10} = sprintf('=%s((H%d/1000)*980665/100000/J%d%s"")', fn_err, row, row, sep);
 end
