@@ -145,6 +145,19 @@ end
 
 a_poussee_norm = ismember('poussee_norm_g', tab.Properties.VariableNames);
 bloc = cell(n_img, 12);   % colonnes B..M
+
+% Débit imposé nul hors des fenêtres d'ouverture des électrovannes
+ev_on = false(n_img, 1);
+for k = 1:n_img
+    for it = 1:numel(R.tirs)
+        if isfinite(R.tirs(it).t_on) && isfinite(R.tirs(it).t_off) && ...
+           tab.t_s(k) >= R.tirs(it).t_on - 1e-9 && tab.t_s(k) <= R.tirs(it).t_off + 1e-9
+            ev_on(k) = true;
+            break;
+        end
+    end
+end
+
 for k = 1:n_img
     row = 5 + k;
     t_k = tab.t_s(k);
@@ -173,9 +186,12 @@ for k = 1:n_img
         end
     end
 
-    % Débit massique total injecté [kg/s] : cols soniques amont (carburant + comburant)
-    m_c = NaN; m_o = NaN;
-    if isfinite(pc_k)
+    % Débit massique total injecté [kg/s] : cols soniques amont (carburant + comburant),
+    % imposé nul lorsque les électrovannes sont fermées
+    m_c = NaN; m_o = NaN; mdot_buse_k = NaN;
+    if ~ev_on(k)
+        m_c = 0; m_o = 0; mdot_buse_k = 0;
+    elseif isfinite(pc_k)
         Pc_abs_t = pc_k * 1e5; if ~absolu, Pc_abs_t = Pc_abs_t + pa; end
         P_ref_t = max(Pc_abs_t, pa);
         if isfinite(pf_k) && isfinite(AtC) && (~isfinite(ratio_c) || pf_k * 1e5 > ratio_c * P_ref_t)
@@ -186,9 +202,9 @@ for k = 1:n_img
             Po_abs = po_k * 1e5; if ~lignes_absolu, Po_abs = Po_abs + pa; end
             m_o = Po_abs * AtO / cstarO;
         end
-    end
-    if isfinite(m_c) || isfinite(m_o)
-        mdot_buse_k = sum([m_c m_o], 'omitnan');
+        if isfinite(m_c) || isfinite(m_o)
+            mdot_buse_k = sum([m_c m_o], 'omitnan');
+        end
     end
 
     vals_t = [t_k, az_k, pf_k, po_k, pc_k, pouss_k, ang_k, mdot_buse_k];
