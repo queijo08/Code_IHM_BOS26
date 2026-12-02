@@ -1,41 +1,47 @@
 function ihm_depouillement_bos()
 % IHM_DEPOUILLEMENT_BOS Interface utilisateur simplifiée pour le dépouillement BOS.
 
-fig = uifigure('Name', 'IHM Dépouillement BOS', 'Position', [100 100 620 440]);
+fig = uifigure('Name', 'IHM Dépouillement BOS', 'Position', [100 100 620 480]);
 
 uilabel(fig, 'Text', 'IHM DÉPOUILLEMENT BOS', 'FontSize', 18, 'FontWeight', 'bold', ...
-        'Position', [20 390 400 30]);
+        'Position', [20 430 400 30]);
 
 % 1. Tirs multiples ? (Oui / Non)
-uilabel(fig, 'Text', '1. Tirs multiples ?', 'Position', [20 345 180 22], 'FontWeight', 'bold');
+uilabel(fig, 'Text', '1. Tirs multiples ?', 'Position', [20 385 180 22], 'FontWeight', 'bold');
 ddMulti = uidropdown(fig, 'Items', {'NON (1 tir)', 'OUI (plusieurs tirs)'}, ...
-                     'Position', [210 345 200 24], 'ValueChangedFcn', @(~,~) maj_ui());
+                     'Position', [210 385 200 24], 'ValueChangedFcn', @(~,~) maj_ui());
 
 % 2. Dossier frames et fichier .csv de l'essai
-uilabel(fig, 'Text', '2. Dossier frames (.tiff) :', 'Position', [20 300 180 22], 'FontWeight', 'bold');
-edtDossier = uieditfield(fig, 'text', 'Position', [210 300 310 24]);
-uibutton(fig, 'Text', 'Parcourir', 'Position', [528 300 72 24], ...
+uilabel(fig, 'Text', '2. Dossier frames (.tiff) :', 'Position', [20 340 180 22], 'FontWeight', 'bold');
+edtDossier = uieditfield(fig, 'text', 'Position', [210 340 310 24]);
+uibutton(fig, 'Text', 'Parcourir', 'Position', [528 340 72 24], ...
          'ButtonPushedFcn', @(~,~) choisir_dossier());
 
-uilabel(fig, 'Text', '    Fichier capteurs (.csv) :', 'Position', [20 265 180 22], 'FontWeight', 'bold');
-edtCsv = uieditfield(fig, 'text', 'Position', [210 265 310 24]);
-uibutton(fig, 'Text', 'Parcourir', 'Position', [528 265 72 24], ...
+uilabel(fig, 'Text', '    Fichier capteurs (.csv) :', 'Position', [20 305 180 22], 'FontWeight', 'bold');
+edtCsv = uieditfield(fig, 'text', 'Position', [210 305 310 24]);
+uibutton(fig, 'Text', 'Parcourir', 'Position', [528 305 72 24], ...
          'ButtonPushedFcn', @(~,~) choisir_csv());
 
 % 3. Quel tir / quels tirs ?
-lblTirs = uilabel(fig, 'Text', '3. Quel tir ? (ex: 1, 2 ou 3)', 'Position', [20 220 190 22], 'FontWeight', 'bold');
-edtTirs = uieditfield(fig, 'text', 'Value', '1', 'Position', [210 220 150 24]);
-cbTousTirs = uicheckbox(fig, 'Text', 'Tous les tirs dispo', 'Position', [375 220 160 24], ...
+lblTirs = uilabel(fig, 'Text', '3. Quel tir ? (ex: 1, 2 ou 3)', 'Position', [20 260 190 22], 'FontWeight', 'bold');
+edtTirs = uieditfield(fig, 'text', 'Value', '1', 'Position', [210 260 150 24]);
+cbTousTirs = uicheckbox(fig, 'Text', 'Tous les tirs dispo', 'Position', [375 260 160 24], ...
                         'Visible', 'off', 'ValueChangedFcn', @(~,~) maj_ui());
 
 % 4. Vidéo récapitulative ?
-uilabel(fig, 'Text', '4. Vidéo récapitulative ?', 'Position', [20 175 180 22], 'FontWeight', 'bold');
-cbVideo = uicheckbox(fig, 'Text', 'Générer la vidéo (.mp4)', 'Position', [210 175 220 24], 'Value', true);
+uilabel(fig, 'Text', '4. Vidéo récapitulative ?', 'Position', [20 215 180 22], 'FontWeight', 'bold');
+cbVideo = uicheckbox(fig, 'Text', 'Générer la vidéo (.mp4)', 'Position', [210 215 220 24], 'Value', true);
 
 % 5. Nom de l'essai / du tir (utilisé dans les titres de toutes les figures et graphiques)
-uilabel(fig, 'Text', '5. Nom de l''essai / du tir :', 'Position', [20 130 190 22], 'FontWeight', 'bold');
-edtNom = uieditfield(fig, 'text', 'Position', [210 130 310 24], ...
+uilabel(fig, 'Text', '5. Nom de l''essai / du tir :', 'Position', [20 170 190 22], 'FontWeight', 'bold');
+edtNom = uieditfield(fig, 'text', 'Position', [210 170 310 24], ...
                      'Placeholder', 'Ex : Parabole 3 (2g/Face à Face)');
+
+% 6. Cols soniques amont (facultatif) : fixent le débit massique injecté
+uilabel(fig, 'Text', '6. Cols amont [mm] :', 'Position', [20 125 190 22], 'FontWeight', 'bold');
+edtColCarb = uieditfield(fig, 'text', 'Position', [210 125 120 24], 'Placeholder', 'Carburant');
+edtColComb = uieditfield(fig, 'text', 'Position', [345 125 120 24], 'Placeholder', 'Comburant');
+uilabel(fig, 'Text', '(facultatif)', 'Position', [475 125 80 22], 'FontStyle', 'italic');
 
 uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
          'FontSize', 13, 'FontWeight', 'bold', ...
@@ -58,6 +64,14 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
             edtTirs.Enable = ~cbTousTirs.Value;
         end
     end
+
+        function p = phys_utilisateur()
+            p = struct();
+            d_c = str2double(strtrim(edtColCarb.Value));
+            d_o = str2double(strtrim(edtColComb.Value));
+            if isfinite(d_c) && d_c > 0, p.diamColCarb = d_c; end
+            if isfinite(d_o) && d_o > 0, p.diamColComb = d_o; end
+        end
 
     function choisir_dossier()
         d = uigetdir(pwd, 'Choisir le dossier des images .tiff de l''essai');
@@ -96,6 +110,7 @@ uibutton(fig, 'Text', 'Lancer le dépouillement + Export Excel', ...
                 'csv', fichier_csv, ...
                 'tirs_cibles', tirs_cibles, ...
                 'nom_essai', strtrim(edtNom.Value), ...
+                'phys', phys_utilisateur(), ...
                 'video', cbVideo.Value);
             xlsx_out = export_excel_bos(R);
             close(dlg);
