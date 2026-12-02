@@ -32,6 +32,14 @@ function R = calcul_bos_tir(dossier, varargin)
 %   respectée). L'échelle ne dépend ainsi plus de l'amplitude calibrée BOS (Gf, ZD,
 %   K), mais uniquement de la largeur mesurée du jet : une erreur de calibration
 %   d'amplitude ne biaise plus u, mdot_sortie = F/u_0 ni Isp.
+%
+%   La forme de vitesse est en outre contrainte au COEUR du jet : Gaussienne de
+%   demi-largeur R_deficit/1.2, où R_deficit est le rayon à 50 % du déficit mesuré
+%   (R_deficit/1.2 car le profil de vitesse est un peu plus étroit que le profil de
+%   concentration, Sc_t ~ 0.7). Un halo large mais faible (bruit, fond enrichi en
+%   hélium autour du jet) dominerait sinon l'intégrale de quantité de mouvement et
+%   écraserait l'échelle des vitesses. R_deficit à l'origine est affiché en console
+%   et exporté dans l'Excel : il doit être de l'ordre du rayon de la buse (~2.5 mm).
 
 p = inputParser;
 p.StructExpand = false;
@@ -433,7 +441,7 @@ B_list = repmat(struct('tir', 0, 't_ouverture_s', NaN, 't_fermeture_s', NaN, ...
     'rho_axe_kgm3', NaN, 'rho_sortie_kgm3', NaN, ...
     'mdot_col_gps', NaN, 'mdot_bos_gps', NaN, 'mdot_carb_gps', NaN, 'mdot_comb_gps', NaN, ...
     'c_equivalente_ms', NaN, 'Isp_s', NaN, 'u_poussee_ms', NaN, 'u_bos_masse_ms', NaN, 'u_bos_qdm_ms', NaN, ...
-    'u_axe_origine_ms', NaN, 'mdot_sortie_gps', NaN), 1, nT);
+    'u_axe_origine_ms', NaN, 'mdot_sortie_gps', NaN, 'demi_largeur_deficit_mm', NaN), 1, nT);
 
 Prho_cell = cell(1, nT);
 Pu_cell   = cell(1, nT);
@@ -482,8 +490,9 @@ for idx_c = 1:nT
     u_moy   = nan(H, W, 'single');
     v_moy   = nan(H, W, 'single');
     rho_e = NaN; rho_axe = NaN;
+    info_champ = struct('R_half_mm', NaN);
     if calib
-        [rho_moy, u_moy, v_moy] = reconstruire_champs_2D(c.dy_moy, tr.axe, Gf, rho_inf, PHYS, bl.F, Q.mdot_col);
+        [rho_moy, u_moy, v_moy, info_champ] = reconstruire_champs_2D(c.dy_moy, tr.axe, Gf, rho_inf, PHYS, bl.F, Q.mdot_col);
         pr_e = mean(c.dy_moy(:, max(1, o.xEntree-25):min(W, o.xEntree+24)), 2, 'omitnan');
         [yh, yb, ~, ok] = lobes_station(pr_e, z);
         if ok, yc = (yh + yb) / 2; else, yc = tr.axe; end
@@ -537,6 +546,7 @@ for idx_c = 1:nT
     Bt.mdot_col_gps = Q.mdot_col * 1000; Bt.mdot_bos_gps = Q.mdot_bos * 1000;
     Bt.mdot_carb_gps = Q.mdot_carb * 1000; Bt.mdot_comb_gps = Q.mdot_comb * 1000;
     Bt.u_axe_origine_ms = u_axe0; Bt.mdot_sortie_gps = mdot_sortie * 1000;
+    Bt.demi_largeur_deficit_mm = info_champ.R_half_mm;
     Bt.c_equivalente_ms = Q.c_eq; Bt.Isp_s = Q.Isp; Bt.u_poussee_ms = Q.u_poussee;
     Bt.u_bos_masse_ms = Q.u_bos_masse; Bt.u_bos_qdm_ms = Q.u_bos_qdm;
     B_list(idx_c) = Bt;
@@ -652,11 +662,12 @@ for idx_c = 1:nT
     b = B_list(idx_c);
     L{end+1} = sprintf(['Tir %d : frames %d à %d | demi-angle = %s ° | poussée = %s N (tare %s g) | Pc = %s bar | ' ...
                         'débit cols = %s g/s | Isp = %s s | x_0 = %s cm | x(%.0f%% u_max) = %s cm | ' ...
-                        'u_0 = %s m/s | débit sortie = %s g/s'], ...
+                        'u_0 = %s m/s | débit sortie = %s g/s | R_déficit = %s mm'], ...
         b.tir, b.image_debut, b.image_fin, nd(b.demi_angle_deg, '%.2f'), nd(b.poussee_N, '%.3f'), ...
         nd(b.tare_poussee_g, '%.1f'), nd(b.P_chambre_bar, '%.2f'), nd(b.mdot_col_gps, '%.3f'), nd(b.Isp_s, '%.1f'), ...
         nd(b.fit_x0_cm, '%.1f'), 100 * o.seuil_jet, nd(b.x_seuil_jet_cm, '%.1f'), ...
-        nd(b.u_axe_origine_ms, '%.1f'), nd(b.mdot_sortie_gps, '%.3f')); %#ok<AGROW>
+        nd(b.u_axe_origine_ms, '%.1f'), nd(b.mdot_sortie_gps, '%.3f'), ...
+        nd(b.demi_largeur_deficit_mm, '%.2f')); %#ok<AGROW>
 end
 cs_res = PHYS.cstar;
 if ~isfinite(cs_res)
@@ -959,7 +970,7 @@ A.x = x(ok); A.yh = yh(ok); A.yb = yb(ok); A.pb = pb; A.ib = ib; A.pm = pm; A.im
 A.demi = atand(pb); A.total = 2 * A.demi; A.incert = (180 / pi) * sb / (1 + pb^2); A.incl = atand(pm); A.n = nnz(ok);
 end
 
-function [rho_map, u_map, v_map] = reconstruire_champs_2D(dy_moy, axe_defaut, Gf, rho_inf, PHYS, F, mdot_col)
+function [rho_map, u_map, v_map, info_champ] = reconstruire_champs_2D(dy_moy, axe_defaut, Gf, rho_inf, PHYS, F, mdot_col)
 [H, W] = size(dy_moy);
 rho_map = repmat(single(rho_inf), H, W);
 u_map   = zeros(H, W, 'single');
@@ -1012,6 +1023,7 @@ if ~(isfinite(rho_gaz) && rho_gaz > 0 && D0 > 0 && rho_gaz < rho_inf)
 end
 
 % passe 2 : cartes de densite et de vitesse
+R_half_0 = NaN;
 for x = 1:W
     pr = dy_lisse(:, x); if all(pr == 0), continue; end
     if isempty(prof_r{x}), continue; end
@@ -1022,6 +1034,19 @@ for x = 1:W
     rho_map(:, x) = single(rho_col);
     phi_r = smoothdata(prof_def{x}, 'gaussian', 9); pmax = max(phi_r); if pmax <= 0, continue; end
     phi_r = phi_r / pmax; r_m = r * dx_m;
+    % rayon a 50 % du deficit (demi-largeur du coeur du jet)
+    idx_h = find(phi_r < 0.5, 1, 'first');
+    R_half_m = NaN;
+    if ~isempty(idx_h) && idx_h > 1
+        f_0 = phi_r(idx_h - 1); f_1 = phi_r(idx_h);
+        w = (0.5 - f_0) / max(f_1 - f_0, eps);
+        R_half_m = r_m(idx_h - 1) + w * (r_m(idx_h) - r_m(idx_h - 1));
+    end
+    if isnan(R_half_0) && isfinite(R_half_m), R_half_0 = R_half_m; end
+    % Gaussienne contrainte au coeur : annule l'influence des halos larges et faibles
+    if isfinite(R_half_m) && R_half_m > 2 * dx_m
+        phi_r = exp(-log(2) * (r_m / (R_half_m / 1.2)).^2);
+    end
     % melange physique : l'echelle ne depend que de la forme (largeur), pas de
     % l'amplitude calibree BOS ; la dilution en aval est respectee via D0
     if prof_lum(x) && isfinite(rho_gaz)
@@ -1049,6 +1074,7 @@ for x = 1:W
 end
 rho_map = imgaussfilt(rho_map, [1.5 3]);
 u_map   = imgaussfilt(u_map,   [1.5 3]);
+info_champ = struct('R_half_mm', R_half_0 * 1e3);
 
 % Vitesse transversale v(x,y) par conservation de masse axisymétrique :
 % d/dr(r * rho * v) = - r * d/dx(rho * u)
