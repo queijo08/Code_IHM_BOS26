@@ -1039,8 +1039,11 @@ for x = 1:W
     R_half_m = NaN;
     if ~isempty(idx_h) && idx_h > 1
         f_0 = phi_r(idx_h - 1); f_1 = phi_r(idx_h);
-        w = (0.5 - f_0) / max(f_1 - f_0, eps);
+        w = (0.5 - f_0) / min(f_1 - f_0, -eps);
         R_half_m = r_m(idx_h - 1) + w * (r_m(idx_h) - r_m(idx_h - 1));
+        if ~(isfinite(R_half_m) && R_half_m >= 0 && R_half_m <= r_m(end) + dx_m)
+            R_half_m = NaN;
+        end
     end
     if isnan(R_half_0) && isfinite(R_half_m), R_half_0 = R_half_m; end
     % Gaussienne contrainte au coeur : annule l'influence des halos larges et faibles
